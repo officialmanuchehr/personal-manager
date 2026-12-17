@@ -4,7 +4,7 @@ import path from "node:path";
 import { notFound } from "next/navigation";
 import postgres from "postgres";
 import { requireUser } from "./auth";
-import type { User } from "./db";
+import { pgClient, type User } from "./db";
 
 /** Admins are listed by email in ADMIN_EMAILS (comma separated). */
 export function isAdmin(user: Pick<User, "email"> | null): boolean {
@@ -46,7 +46,7 @@ const g = globalThis as unknown as { __adminSql?: postgres.Sql };
 export async function adminUsers(monthStart: Date): Promise<AdminUserRow[]> {
   const url = process.env.DATABASE_URL;
   if (url) {
-    g.__adminSql ??= postgres(url, { prepare: false, max: 2 });
+    g.__adminSql ??= pgClient(url, 1);
     const rows = await g.__adminSql<AdminUserRow[]>`
       select u.id, u.email, u.name, u.plan, u.created_at,
         (select count(*)::int from messages m where m.user_id = u.id and m.role = 'user' and m.created_at >= ${monthStart}) as messages_month,

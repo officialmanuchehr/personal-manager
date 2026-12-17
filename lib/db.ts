@@ -95,10 +95,29 @@ const now = () => new Date().toISOString();
 
 // ---------- Postgres (Supabase) ----------
 
+/**
+ * On Vercel every warm function instance holds its own connections. Supabase's session pooler
+ * (port 5432) allows only ~15 clients in total, so it runs out after a few deploys. The
+ * transaction pooler (port 6543) on the same host is built for serverless, so use it.
+ */
+export function pgUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    if (u.hostname.endsWith(".pooler.supabase.com") && (u.port === "5432" || u.port === "")) u.port = "6543";
+    return u.toString();
+  } catch {
+    return url;
+  }
+}
+
+export function pgClient(url: string, max = 3): postgres.Sql {
+  return postgres(pgUrl(url), { prepare: false, max, idle_timeout: 20, connect_timeout: 10 });
+}
+
 class PgStore implements Store {
   private sql: postgres.Sql;
   constructor(url: string) {
-    this.sql = postgres(url, { prepare: false, max: 5 });
+    this.sql = pgClient(url);
   }
   async createUser(u: { email: string; name: string; password_hash: string; timezone: string }) {
     const [row] = await this.sql<User[]>`
