@@ -40,6 +40,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
 
   // Honeypot: bots fill hidden fields. Pretend it worked and drop it.
   const spam = Boolean(fields._gotcha || fields._honeypot);
+  const hasFields = Object.keys(fields).some((k) => !k.startsWith("_"));
+  // One line per request (no personal data) so missing submissions can be traced in the logs.
+  console.log(`form submission user=${userId.slice(0, 8)} fields=${Object.keys(fields).length} ${spam ? "spam-dropped" : hasFields ? "stored" : "empty-dropped"}`);
   if (!spam && Object.keys(fields).some((k) => !k.startsWith("_"))) {
     const s = summarizeForm(fields);
     let page: string | null = null;
