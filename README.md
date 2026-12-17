@@ -62,3 +62,11 @@ migrations/001_web.sql     database tables
 ## Relation to the Telegram bot (phase 0)
 
 The phase 0 `sogd-agent` (Telegram owner bot, CRM, reminders) stays as it is. This web app is the product for many customers. Later the two can share the same Supabase project and the same tools.
+
+## Admin panel
+
+Open `/admin` while logged in with an email listed in `ADMIN_EMAILS` (comma separated). It shows users, plans, usage this month and the status of each integration. Everyone else gets a 404.
+
+## Deploys
+
+`main` is connected to the Vercel project `sogd-web`: every push to `main` deploys to production.
