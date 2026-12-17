@@ -1,9 +1,10 @@
-import { connectDemo, disconnect, setupForms } from "@/app/actions";
+import { connectDemo, disconnect, setupForms, setupTelegram } from "@/app/actions";
 import { CopyBox } from "@/components/CopyBox";
 import { ServiceIcon } from "@/components/ui";
 import { requirePlanUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { appUrl, googleConfigured } from "@/lib/google";
+import { botUsername, telegramConfigured, telegramStatus } from "@/lib/telegram";
 import { formatInTz } from "@/lib/time";
 
 const ERRORS: Record<string, string> = {
@@ -30,6 +31,17 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
   const recentForms = formToken
     ? await db().listInboxItems(user.id, "form", new Date(Date.now() - 30 * 864e5), new Date(Date.now() + 864e5), 5)
     : [];
+  const tgOn = telegramConfigured();
+  const [tgStatus, tgBot, tgLink] = tgOn
+    ? await Promise.all([telegramStatus(user.id), botUsername(), db().getChannelToken(user.id, "telegram_link")])
+    : [null, null, null];
+  const tgDeepLink = tgBot && tgLink ? `https://t.me/${tgBot}?start=${tgLink}` : null;
+  const recentTg =
+    tgStatus?.business === "on"
+      ? (await db().listInboxItems(user.id, "telegram", new Date(Date.now() - 7 * 864e5), new Date(Date.now() + 864e5), 30)).filter(
+          (m) => !(m.data as { outgoing?: boolean }).outgoing,
+        ).slice(0, 5)
+      : [];
   const htmlSnippet = formUrl
     ? `<form action="${formUrl}" method="POST">\n  <input name="name" placeholder="Name" required>\n  <input name="email" type="email" placeholder="Email">\n  <input name="phone" placeholder="Phone">\n  <textarea name="message" placeholder="Message"></textarea>\n  <input name="_gotcha" style="display:none">\n  <button type="submit">Send</button>\n</form>`
     : "";
@@ -128,9 +140,69 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
           )}
         </div>
 
+        {tgOn && (
+          <div className="mt-4 rounded-[28px] bg-white p-6 shadow-soft">
+            <div className="flex flex-wrap items-center gap-4">
+              <ServiceIcon name="telegram" size={44} />
+              <div className="min-w-0 flex-1">
+                <p className="font-medium">Telegram Business</p>
+                <p className="text-sm text-muted">
+                  {tgStatus?.business === "on"
+                    ? "Connected. Messages from your clients show up here and in chat."
+                    : tgStatus?.business === "off"
+                      ? "Paused in Telegram. Turn the chatbot back on in Telegram Business settings."
+                      : tgStatus?.linked
+                        ? "Almost there: add the bot in Telegram Business settings (step 2 below)."
+                        : "Read your business chats: who wrote, and who is still waiting for an answer. Needs Telegram Premium."}
+                </p>
+              </div>
+              {tgStatus?.business !== "on" && (
+                <form action={setupTelegram}>
+                  <button className={tgDeepLink ? "rounded-full border border-line px-4 py-2 text-sm hover:bg-paper" : "rounded-full bg-ink px-5 py-2.5 text-sm font-medium text-white hover:bg-ink/85"}>
+                    {tgDeepLink ? "New link" : "Connect Telegram"}
+                  </button>
+                </form>
+              )}
+            </div>
+            {tgStatus?.business !== "on" && tgDeepLink && (
+              <ol className="mt-5 list-decimal space-y-3 border-t border-line pt-4 pl-5 text-[13.5px]">
+                <li className={tgStatus?.linked ? "text-muted line-through" : ""}>
+                  Open{" "}
+                  <a href={tgDeepLink} target="_blank" rel="noreferrer" className="font-medium underline">
+                    @{tgBot}
+                  </a>{" "}
+                  in Telegram and press <b>Start</b>. This links your Telegram to this account.
+                </li>
+                <li>
+                  In Telegram go to <b>Settings &gt; Telegram Business &gt; Chatbots</b>, type <b>@{tgBot}</b>, and choose which chats it can read
+                  (for example, all chats except contacts). Then refresh this page.
+                </li>
+              </ol>
+            )}
+            {tgStatus?.business === "on" && (
+              <div className="mt-5 border-t border-line pt-4">
+                <p className="text-[12px] font-medium text-muted">Latest messages from clients</p>
+                {recentTg.length === 0 ? (
+                  <p className="mt-1 text-[13px] text-muted">Nothing yet. New messages will appear as clients write to you.</p>
+                ) : (
+                  <ul className="mt-2 divide-y divide-line text-[13px]">
+                    {recentTg.map((m) => (
+                      <li key={m.id} className="flex items-baseline gap-3 py-2">
+                        <span className="shrink-0 font-medium">{m.subject ?? m.sender_name ?? "Client"}</span>
+                        <span className="truncate text-muted">{m.body}</span>
+                        <span className="ml-auto shrink-0 text-[12px] text-muted">{formatInTz(new Date(m.occurred_at), user.timezone)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         <h2 className="mt-12 text-[13px] font-medium uppercase tracking-[0.14em] text-muted">Coming soon</h2>
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          {SOON.map((s) => (
+          {SOON.filter((s) => !(s.icon === "telegram" && tgOn)).map((s) => (
             <div key={s.name} className="flex items-center gap-4 rounded-2xl border border-line bg-white/60 p-4">
               <ServiceIcon name={s.icon} size={40} />
               <div className="min-w-0 flex-1">

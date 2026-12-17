@@ -73,6 +73,25 @@ export const TOOLS: Anthropic.Tool[] = [
       additionalProperties: false,
     },
   },
+  {
+    name: "list_chat_messages",
+    description:
+      "Messages in the user's business chats (Telegram) between two dates (inclusive, user's time zone), grouped by chat, newest chat first. " +
+      "Each chat shows the client, the latest messages (yours marked from 'You') and whether it is waiting for your reply (the client wrote last). " +
+      "Use for 'how many messages did I get on Telegram today?', 'who is waiting for an answer?', 'what did client X ask?'.",
+    input_schema: {
+      type: "object",
+      properties: {
+        channel: { type: "string", enum: ["telegram"], description: "Which messenger" },
+        date_from: { type: "string", description: "First day, YYYY-MM-DD" },
+        date_to: { type: "string", description: "Last day, YYYY-MM-DD. Omit for a single day." },
+        waiting_only: { type: "boolean", description: "Only chats waiting for the user's reply" },
+        max_chats: { type: "integer", description: "1 to 25, default 10" },
+      },
+      required: ["channel", "date_from"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 type Input = Record<string, unknown>;
@@ -245,11 +264,52 @@ async function listForms(input: Input, { user }: Ctx) {
   };
 }
 
+const CHANNEL_NAMES: Record<string, string> = { telegram: "Telegram" };
+
+async function listChats(input: Input, { user }: Ctx) {
+  const tz = user.timezone;
+  const channel = String(input.channel ?? "telegram");
+  if (!CHANNEL_NAMES[channel]) throw new Error(`Unknown channel ${channel}`);
+  const { start, end } = range(input, tz);
+  const max = Math.min(25, Math.max(1, Number(input.max_chats) || 10));
+  if (channel === "telegram") {
+    const bc = await db().getChannelToken(user.id, "telegram_bc");
+    if (!bc || bc.startsWith("off:")) {
+      throw new Error("Telegram is not connected. Tell the user to open Connections and connect Telegram.");
+    }
+  }
+  const items = await db().listInboxItems(user.id, channel, start, end, 500);
+  type Chat = { chat: string; contact: string | null; incoming: number; last: string; waiting_for_reply: boolean; messages: { from: string; time: string; text: string }[] };
+  const chats = new Map<string, Chat>();
+  for (const i of items) {
+    // items are newest first
+    const d = i.data as { chat_id?: number; outgoing?: boolean };
+    const key = String(d.chat_id ?? i.subject);
+    let c = chats.get(key);
+    if (!c) {
+      c = { chat: i.subject ?? "Chat", contact: i.sender_contact, incoming: 0, last: formatInTz(new Date(i.occurred_at), tz), waiting_for_reply: !d.outgoing, messages: [] };
+      chats.set(key, c);
+    }
+    if (!d.outgoing) c.incoming++;
+    if (c.messages.length < 6) c.messages.unshift({ from: d.outgoing ? "You" : (i.sender_name ?? "Client"), time: formatInTz(new Date(i.occurred_at), tz), text: i.body.slice(0, 500) });
+  }
+  const all = [...chats.values()];
+  const list = all.filter((c) => (input.waiting_only ? c.waiting_for_reply : true)).slice(0, max);
+  return {
+    channel: CHANNEL_NAMES[channel],
+    incoming_messages: all.reduce((s, c) => s + c.incoming, 0),
+    chats_total: all.length,
+    chats_waiting_for_reply: all.filter((c) => c.waiting_for_reply).length,
+    chats: list,
+  };
+}
+
 const HANDLERS: Record<string, (input: Input, ctx: Ctx) => Promise<unknown>> = {
   count_emails: countEmails,
   list_emails: listEmails,
   list_calendar_events: listEvents,
   list_form_submissions: listForms,
+  list_chat_messages: listChats,
 };
 
 const NEEDS_GOOGLE = new Set(["count_emails", "list_emails", "list_calendar_events"]);

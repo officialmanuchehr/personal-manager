@@ -16,7 +16,7 @@ function systemPrompt(user: User): string {
   const now = new Date();
   return [
     `You are the personal business manager of ${user.name}, a business owner. You talk with them in a chat app, by text or voice.`,
-    `You can read their connected Gmail, Google Calendar and website form submissions (leads) with the tools. Use the tools whenever the question is about their emails, schedule, calls, meetings or leads; never guess numbers.`,
+    `You can read their connected Gmail, Google Calendar, website form submissions (leads) and Telegram business chats with the tools. Use the tools whenever the question is about their emails, schedule, calls, meetings, leads or client messages; never guess numbers.`,
     `A "call" or "booked call" means a calendar event that looks like a call (looks_like_call true). Mention personal events only if asked.`,
     `Their time zone is ${user.timezone}. Right now it is ${formatInTz(now, user.timezone)} (today is ${todayInTz(user.timezone, now)}). Resolve "today", "tomorrow", "this week" in that time zone.`,
     `Answer first, in one or two short sentences, then add the few details that matter (names, times). Keep replies short and easy to read aloud: no tables, at most a short list.`,
@@ -92,6 +92,13 @@ async function demoRespond(user: User, text: string): Promise<string> {
       .map((e) => `• ${e.from.replace(/\s*<.*>/, "")}: ${e.subject}`)
       .join("\n");
     return `${prefix}You got ${d.total} emails today, ${d.unread} still unread. ${d.primary} are in Primary. Latest important ones:\n${top}`;
+  }
+  if (/(telegram|телеграм|messag|сообщ|чат|chat|waiting|ждут)/.test(t)) {
+    const r = await runTool("list_chat_messages", { channel: "telegram", date_from: today, max_chats: 3 }, user);
+    if (r.isError) return prefix + r.content;
+    const d = JSON.parse(r.content) as { incoming_messages: number; chats_total: number; chats_waiting_for_reply: number; chats: { chat: string; waiting_for_reply: boolean; messages: { text: string }[] }[] };
+    const lines = d.chats.map((c) => `• ${c.chat}${c.waiting_for_reply ? " (waiting for you)" : ""}: ${c.messages.at(-1)?.text ?? ""}`).join("\n");
+    return `${prefix}${d.incoming_messages} Telegram messages today in ${d.chats_total} chats, ${d.chats_waiting_for_reply} waiting for your reply.${lines ? "\n" + lines : ""}`;
   }
   if (/(form|lead|website|site|заявк|лид|сайт|форм)/.test(t)) {
     const r = await runTool("list_form_submissions", { date_from: today, max_results: 3 }, user);

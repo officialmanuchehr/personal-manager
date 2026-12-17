@@ -1,0 +1,196 @@
+import "server-only";
+import { createHmac } from "node:crypto";
+import { authSecret } from "./crypto";
+import { db } from "./db";
+import { appUrl } from "./google";
+
+/**
+ * Telegram Business: one platform bot (token in TELEGRAM_BOT_TOKEN) that each user adds in
+ * Telegram Settings > Telegram Business > Chatbots. Telegram then forwards their business chats
+ * to our webhook. Needs Telegram Premium on the user's side.
+ *
+ * channel_tokens rows used:
+ *   telegram_link  one-time code for the t.me/<bot>?start=<code> link that proves who the Telegram user is
+ *   telegram       the user's Telegram user id
+ *   telegram_bc    the business connection id ("off:<id>" when paused or removed)
+ */
+
+const API = () => (process.env.TELEGRAM_API_BASE ?? "https://api.telegram.org").replace(/\/$/, "");
+
+export const telegramConfigured = () => Boolean(process.env.TELEGRAM_BOT_TOKEN);
+
+/** Secret Telegram sends back in X-Telegram-Bot-Api-Secret-Token, derived so no extra env var is needed. */
+export const telegramWebhookSecret = () =>
+  createHmac("sha256", authSecret()).update("telegram-webhook").digest("base64url").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64);
+
+export const telegramWebhookUrl = () => `${appUrl()}/api/telegram/webhook`;
+
+export async function tg<T = unknown>(method: string, body: Record<string, unknown> = {}): Promise<T> {
+  const r = await fetch(`${API()}/bot${process.env.TELEGRAM_BOT_TOKEN}/${method}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+    cache: "no-store",
+  });
+  const j = (await r.json().catch(() => ({}))) as { ok?: boolean; result?: T; description?: string };
+  if (!j.ok) throw new Error(`Telegram ${method} failed: ${j.description ?? r.status}`);
+  return j.result as T;
+}
+
+const g = globalThis as unknown as { __tgBot?: string };
+
+export async function botUsername(): Promise<string | null> {
+  if (!telegramConfigured()) return null;
+  if (g.__tgBot) return g.__tgBot;
+  try {
+    const me = await tg<{ username: string }>("getMe");
+    g.__tgBot = me.username;
+    return me.username;
+  } catch {
+    return null;
+  }
+}
+
+export const UPDATES = ["message", "business_connection", "business_message", "edited_business_message"];
+
+export async function registerTelegramWebhook() {
+  await tg("setWebhook", {
+    url: telegramWebhookUrl(),
+    secret_token: telegramWebhookSecret(),
+    allowed_updates: UPDATES,
+    drop_pending_updates: false,
+  });
+}
+
+export async function telegramWebhookInfo() {
+  return tg<{ url: string; pending_update_count: number; last_error_message?: string; last_error_date?: number }>("getWebhookInfo");
+}
+
+export type TgStatus = { linked: boolean; business: "none" | "on" | "off" };
+
+export async function telegramStatus(userId: string): Promise<TgStatus> {
+  const [tgId, bc] = await Promise.all([db().getChannelToken(userId, "telegram"), db().getChannelToken(userId, "telegram_bc")]);
+  return { linked: Boolean(tgId), business: !bc ? "none" : bc.startsWith("off:") ? "off" : "on" };
+}
+
+// ---------- Update handling ----------
+
+type TgUser = { id: number; first_name?: string; last_name?: string; username?: string };
+type TgChat = { id: number; type: string; title?: string; first_name?: string; last_name?: string; username?: string };
+type TgMessage = {
+  message_id: number;
+  date: number;
+  chat: TgChat;
+  from?: TgUser;
+  text?: string;
+  caption?: string;
+  business_connection_id?: string;
+  photo?: unknown;
+  voice?: unknown;
+  video?: unknown;
+  video_note?: unknown;
+  document?: { file_name?: string };
+  sticker?: { emoji?: string };
+  contact?: { phone_number?: string; first_name?: string };
+  location?: unknown;
+};
+type TgBusinessConnection = { id: string; user: TgUser; user_chat_id: number; is_enabled: boolean };
+export type TgUpdate = {
+  update_id: number;
+  message?: TgMessage;
+  business_connection?: TgBusinessConnection;
+  business_message?: TgMessage;
+  edited_business_message?: TgMessage;
+};
+
+const fullName = (u?: { first_name?: string; last_name?: string }) => [u?.first_name, u?.last_name].filter(Boolean).join(" ") || null;
+
+function messageBody(m: TgMessage): string {
+  if (m.text) return m.text;
+  const kind = m.photo
+    ? "[photo]"
+    : m.voice
+      ? "[voice message]"
+      : m.video || m.video_note
+        ? "[video]"
+        : m.document
+          ? `[file${m.document.file_name ? ": " + m.document.file_name : ""}]`
+          : m.sticker
+            ? `[sticker ${m.sticker.emoji ?? ""}]`.replace(" ]", "]")
+            : m.contact
+              ? `[contact ${m.contact.first_name ?? ""} ${m.contact.phone_number ?? ""}]`
+              : m.location
+                ? "[location]"
+                : "[message]";
+  return m.caption ? `${kind} ${m.caption}` : kind;
+}
+
+async function reply(chatId: number, text: string) {
+  try {
+    await tg("sendMessage", { chat_id: chatId, text });
+  } catch (e) {
+    console.error("telegram reply failed", e);
+  }
+}
+
+async function onPrivateMessage(m: TgMessage) {
+  if (m.chat.type !== "private" || !m.from) return;
+  const code = /^\/start\s+([A-Za-z0-9_-]{16,80})$/.exec(m.text?.trim() ?? "")?.[1];
+  if (!code) {
+    await reply(m.chat.id, "Hi! I'm your business assistant bot. To connect, open Connections in the app and press Connect Telegram.");
+    return;
+  }
+  const userId = await db().findUserByChannelToken("telegram_link", code);
+  if (!userId) {
+    await reply(m.chat.id, "This link has expired. Open Connections in the app and press Connect Telegram again.");
+    return;
+  }
+  const other = await db().findUserByChannelToken("telegram", String(m.from.id));
+  if (other && other !== userId) {
+    await reply(m.chat.id, "This Telegram account is already linked to another account in the app.");
+    return;
+  }
+  await db().setChannelToken(userId, "telegram", String(m.from.id));
+  const bot = await botUsername();
+  await reply(
+    m.chat.id,
+    `Linked! Last step: open Telegram Settings > Telegram Business > Chatbots, add @${bot ?? "this bot"} and choose which chats it can see. ` +
+      `New messages from your clients will then appear in the app.`,
+  );
+}
+
+async function onBusinessConnection(c: TgBusinessConnection) {
+  const userId = await db().findUserByChannelToken("telegram", String(c.user.id));
+  if (!userId) {
+    await reply(c.user_chat_id, "Please link your account first: open Connections in the app and press Connect Telegram.");
+    return;
+  }
+  await db().setChannelToken(userId, "telegram_bc", c.is_enabled ? c.id : `off:${c.id}`);
+  if (c.is_enabled) await reply(c.user_chat_id, "Connected. I'll keep track of your business chats from now on.");
+}
+
+async function onBusinessMessage(m: TgMessage) {
+  if (!m.business_connection_id) return;
+  const userId = await db().findUserByChannelToken("telegram_bc", m.business_connection_id);
+  if (!userId) return;
+  const ownerTgId = await db().getChannelToken(userId, "telegram");
+  const outgoing = Boolean(m.from && String(m.from.id) === ownerTgId);
+  const client = m.chat; // in a business chat, the chat is the client
+  await db().addInboxItem({
+    user_id: userId,
+    channel: "telegram",
+    external_id: `${m.chat.id}:${m.message_id}`,
+    sender_name: outgoing ? "You" : fullName(m.from) ?? fullName(client),
+    sender_contact: client.username ? `@${client.username}` : null,
+    subject: client.title ?? fullName(client) ?? (client.username ? `@${client.username}` : "Telegram chat"),
+    body: messageBody(m).slice(0, 4000),
+    data: { chat_id: m.chat.id, from_id: m.from?.id ?? null, outgoing },
+    occurred_at: new Date(m.date * 1000).toISOString(),
+  });
+}
+
+export async function handleTelegramUpdate(u: TgUpdate) {
+  if (u.business_connection) return onBusinessConnection(u.business_connection);
+  if (u.business_message) return onBusinessMessage(u.business_message);
+  if (u.message) return onPrivateMessage(u.message);
+}

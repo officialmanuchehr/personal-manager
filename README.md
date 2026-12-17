@@ -67,6 +67,13 @@ The phase 0 `sogd-agent` (Telegram owner bot, CRM, reminders) stays as it is. Th
 
 Open `/admin` while logged in with an email listed in `ADMIN_EMAILS` (comma separated). It shows users, plans, usage this month and the status of each integration. Everyone else gets a 404.
 
+## Channels (inbox)
+
+Incoming messages from every channel land in `inbox_items` (migration `002_inbox.sql`).
+
+- **Website forms**: Connections > Connect website gives a secret `/api/forms/<token>` URL. Any form can POST to it (JSON, urlencoded or multipart).
+- **Telegram Business**: create a bot with @BotFather, turn on Business Mode for it, put its token in `TELEGRAM_BOT_TOKEN`, deploy, then press **Connect webhook** in `/admin`. Each user presses Connect Telegram, taps Start in the bot, and adds the bot under Telegram Settings > Telegram Business > Chatbots (needs Telegram Premium). The webhook is `/api/telegram/webhook`; its secret is derived from `AUTH_SECRET`.
+
 ## Deploys
 
 `main` is connected to the Vercel project `sogd-web`: every push to `main` deploys to production.

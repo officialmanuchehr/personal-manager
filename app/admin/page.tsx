@@ -1,9 +1,10 @@
 import Link from "next/link";
-import { logout } from "@/app/actions";
+import { connectTelegramWebhook, logout } from "@/app/actions";
 import { Logo, ServiceIcon } from "@/components/ui";
 import { adminUsers, requireAdmin } from "@/lib/admin";
 import { googleConfigured } from "@/lib/google";
 import { PLANS, getPlan } from "@/lib/plans";
+import { botUsername, telegramConfigured, telegramWebhookInfo, telegramWebhookUrl } from "@/lib/telegram";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Admin" };
@@ -23,8 +24,18 @@ function fmt(iso: string | null) {
 
 const PROVIDER_LABEL: Record<string, string> = { google: "Gmail + Calendar" };
 
-export default async function AdminPage() {
+async function telegramState() {
+  if (!telegramConfigured()) return { ok: false as const, status: "Needs bot token", detail: "Add TELEGRAM_BOT_TOKEN in Vercel", bot: null, webhookOk: false, error: null as string | null };
+  const [bot, info] = await Promise.all([botUsername(), telegramWebhookInfo().catch(() => null)]);
+  const webhookOk = info?.url === telegramWebhookUrl();
+  const error = info?.last_error_message ?? (bot ? null : "Bot token was rejected by Telegram");
+  return { ok: Boolean(bot && webhookOk), status: !bot ? "Token invalid" : webhookOk ? "Live" : "Webhook not set", detail: "", bot, webhookOk, error };
+}
+
+export default async function AdminPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const admin = await requireAdmin();
+  const sp = await searchParams;
+  const tgs = await telegramState();
   const monthStart = new Date();
   monthStart.setUTCDate(1);
   monthStart.setUTCHours(0, 0, 0, 0);
@@ -39,6 +50,8 @@ export default async function AdminPage() {
   const googleDemo = users.filter((u) => u.demo_providers.includes("google")).length;
   const formsUsers = users.filter((u) => u.forms_connected).length;
   const formsMonth = users.reduce((s, u) => s + u.forms_month, 0);
+  const tgUsers = users.filter((u) => u.telegram_on).length;
+  const tgMonth = users.reduce((s, u) => s + u.telegram_month, 0);
 
   const stats = [
     { label: "Users", value: users.length, note: `${users.length - withPlan.length} without a plan` },
@@ -79,7 +92,13 @@ export default async function AdminPage() {
       detail: `${formsUsers} sites connected, ${formsMonth} submissions this month`,
     },
     { icon: "whatsapp", name: "WhatsApp", ok: null, status: "Coming soon", detail: "Shown to users as coming soon" },
-    { icon: "telegram", name: "Telegram", ok: null, status: "Coming soon", detail: "Shown to users as coming soon" },
+    {
+      icon: "telegram",
+      name: tgs.bot ? `Telegram (@${tgs.bot})` : "Telegram",
+      ok: tgs.ok,
+      status: tgs.status,
+      detail: tgs.ok ? `${tgUsers} accounts connected, ${tgMonth} messages this month` : tgs.detail || "Press Connect webhook below",
+    },
     { icon: "instagram", name: "Instagram", ok: null, status: "Coming soon", detail: "Shown to users as coming soon" },
     { icon: "ads", name: "Facebook Ads", ok: null, status: "Coming soon", detail: "Shown to users as coming soon" },
   ];
@@ -171,6 +190,29 @@ export default async function AdminPage() {
         </div>
       </section>
 
+      {telegramConfigured() && (
+        <section className="mt-3 flex flex-wrap items-center gap-4 rounded-3xl border border-line bg-white/70 p-5">
+          <ServiceIcon name="telegram" size={34} />
+          <div className="min-w-0 flex-1 text-[13px]">
+            <p className="text-[15px] font-medium">Telegram bot{tgs.bot ? ` @${tgs.bot}` : ""}</p>
+            <p className="text-muted">
+              {tgs.webhookOk ? "Webhook is connected to this app." : "Webhook is not pointed at this app yet. Press the button once after adding the bot token."}
+              {tgs.error ? ` Last error from Telegram: ${tgs.error}` : ""}
+            </p>
+            {sp.telegram && (
+              <p className={`mt-1 ${sp.telegram === "ok" ? "text-emerald-700" : "text-red-700"}`}>
+                {sp.telegram === "ok" ? "Webhook connected." : sp.telegram}
+              </p>
+            )}
+          </div>
+          <form action={connectTelegramWebhook}>
+            <button className="rounded-full bg-ink px-4 py-2 text-[13px] font-medium text-white hover:bg-ink/85">
+              {tgs.webhookOk ? "Reconnect webhook" : "Connect webhook"}
+            </button>
+          </form>
+        </section>
+      )}
+
       <section className="mt-3 overflow-hidden rounded-3xl border border-line bg-white/70">
         <div className="flex items-center justify-between px-5 pt-5 pb-3">
           <h2 className="text-[15px] font-medium">Users</h2>
@@ -226,7 +268,10 @@ export default async function AdminPage() {
                     </td>
                     <td className="px-3 py-3 tabular-nums">{u.conversations}</td>
                     <td className="px-3 py-3">
-                      {u.providers.length + u.demo_providers.length === 0 && !u.forms_connected && <span className="text-muted">None</span>}
+                      {u.providers.length + u.demo_providers.length === 0 && !u.forms_connected && !u.telegram_on && <span className="text-muted">None</span>}
+                      {u.telegram_on && (
+                        <span className="mr-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11.5px] text-emerald-700">Telegram ({u.telegram_month})</span>
+                      )}
                       {u.forms_connected && (
                         <span className="mr-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11.5px] text-emerald-700">Website ({u.forms_month})</span>
                       )}

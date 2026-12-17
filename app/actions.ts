@@ -92,3 +92,23 @@ export async function setupForms() {
   await db().setChannelToken(user.id, "form", randomBytes(24).toString("base64url"));
   revalidatePath("/app", "layout");
 }
+
+export async function setupTelegram() {
+  const user = await requireUser();
+  await db().setChannelToken(user.id, "telegram_link", randomBytes(18).toString("base64url"));
+  revalidatePath("/app", "layout");
+}
+
+/** Admin only: point the Telegram bot's webhook at this app. */
+export async function connectTelegramWebhook() {
+  const { requireAdmin } = await import("@/lib/admin");
+  await requireAdmin();
+  const { registerTelegramWebhook } = await import("@/lib/telegram");
+  let result = "ok";
+  try {
+    await registerTelegramWebhook();
+  } catch (e) {
+    result = e instanceof Error ? e.message.slice(0, 200) : "failed";
+  }
+  redirect(`/admin?telegram=${encodeURIComponent(result)}`);
+}

@@ -37,6 +37,8 @@ export type AdminUserRow = {
   demo_providers: string[];
   forms_connected: boolean;
   forms_month: number;
+  telegram_on: boolean;
+  telegram_month: number;
 };
 
 const g = globalThis as unknown as { __adminSql?: postgres.Sql };
@@ -54,7 +56,9 @@ export async function adminUsers(monthStart: Date): Promise<AdminUserRow[]> {
         coalesce((select array_agg(c.provider) from connections c where c.user_id = u.id and not c.demo), '{}') as providers,
         coalesce((select array_agg(c.provider) from connections c where c.user_id = u.id and c.demo), '{}') as demo_providers,
         exists (select 1 from channel_tokens t where t.user_id = u.id and t.channel = 'form') as forms_connected,
-        (select count(*)::int from inbox_items i where i.user_id = u.id and i.channel = 'form' and i.occurred_at >= ${monthStart}) as forms_month
+        (select count(*)::int from inbox_items i where i.user_id = u.id and i.channel = 'form' and i.occurred_at >= ${monthStart}) as forms_month,
+        exists (select 1 from channel_tokens t where t.user_id = u.id and t.channel = 'telegram_bc' and t.token not like 'off:%') as telegram_on,
+        (select count(*)::int from inbox_items i where i.user_id = u.id and i.channel = 'telegram' and i.occurred_at >= ${monthStart}) as telegram_month
       from users u order by u.created_at desc limit 500`;
     return rows.map((r) => ({
       ...r,
@@ -70,7 +74,7 @@ export async function adminUsers(monthStart: Date): Promise<AdminUserRow[]> {
     connections: Row[];
     conversations: Row[];
     messages: Row[];
-    channel_tokens?: { user_id: string; channel: string }[];
+    channel_tokens?: { user_id: string; channel: string; token: string }[];
     inbox_items?: { user_id: string; channel: string; occurred_at: string }[];
   };
   try {
@@ -100,6 +104,8 @@ export async function adminUsers(monthStart: Date): Promise<AdminUserRow[]> {
         demo_providers: conns.filter((c) => c.demo).map((c) => c.provider!),
         forms_connected: Boolean(d.channel_tokens?.some((t) => t.user_id === u.id && t.channel === "form")),
         forms_month: (d.inbox_items ?? []).filter((i) => i.user_id === u.id && i.channel === "form" && i.occurred_at >= iso).length,
+        telegram_on: Boolean(d.channel_tokens?.some((t) => t.user_id === u.id && t.channel === "telegram_bc" && !t.token.startsWith("off:"))),
+        telegram_month: (d.inbox_items ?? []).filter((i) => i.user_id === u.id && i.channel === "telegram" && i.occurred_at >= iso).length,
       };
     });
 }
