@@ -43,6 +43,22 @@ export type Message = {
   created_at: string;
 };
 
+export type InboxItem = {
+  id: string;
+  user_id: string;
+  channel: string;
+  external_id: string | null;
+  sender_name: string | null;
+  sender_contact: string | null;
+  subject: string | null;
+  body: string;
+  data: Record<string, unknown>;
+  occurred_at: string;
+  created_at: string;
+};
+
+export type NewInboxItem = Omit<InboxItem, "id" | "created_at" | "occurred_at"> & { occurred_at?: string };
+
 export interface Store {
   createUser(u: { email: string; name: string; password_hash: string; timezone: string }): Promise<User>;
   getUserByEmail(email: string): Promise<User | null>;
@@ -64,6 +80,14 @@ export interface Store {
   addMessage(m: Omit<Message, "id" | "created_at">): Promise<Message>;
   listMessages(conversationId: string, limit: number): Promise<Message[]>;
   countUserMessagesSince(userId: string, since: Date): Promise<number>;
+
+  getChannelToken(userId: string, channel: string): Promise<string | null>;
+  setChannelToken(userId: string, channel: string, token: string): Promise<void>;
+  findUserByChannelToken(channel: string, token: string): Promise<string | null>;
+  /** Returns false when an item with the same external_id already exists. */
+  addInboxItem(item: NewInboxItem): Promise<boolean>;
+  listInboxItems(userId: string, channel: string, from: Date, to: Date, limit: number): Promise<InboxItem[]>;
+  countInboxItems(userId: string, channel: string, from: Date, to: Date): Promise<number>;
 }
 
 const now = () => new Date().toISOString();
@@ -157,6 +181,42 @@ class PgStore implements Store {
       where user_id = ${userId} and role = 'user' and created_at >= ${since}`;
     return row.n;
   }
+  async getChannelToken(userId: string, channel: string) {
+    const [row] = await this.sql<{ token: string }[]>`
+      select token from channel_tokens where user_id = ${userId} and channel = ${channel}`;
+    return row?.token ?? null;
+  }
+  async setChannelToken(userId: string, channel: string, token: string) {
+    await this.sql`
+      insert into channel_tokens (user_id, channel, token) values (${userId}, ${channel}, ${token})
+      on conflict (user_id, channel) do update set token = excluded.token, created_at = now()`;
+  }
+  async findUserByChannelToken(channel: string, token: string) {
+    const [row] = await this.sql<{ user_id: string }[]>`
+      select user_id from channel_tokens where channel = ${channel} and token = ${token}`;
+    return row?.user_id ?? null;
+  }
+  async addInboxItem(i: NewInboxItem) {
+    const rows = await this.sql`
+      insert into inbox_items (user_id, channel, external_id, sender_name, sender_contact, subject, body, data, occurred_at)
+      values (${i.user_id}, ${i.channel}, ${i.external_id}, ${i.sender_name}, ${i.sender_contact}, ${i.subject}, ${i.body},
+              ${this.sql.json(i.data as postgres.JSONValue)}, ${i.occurred_at ?? new Date().toISOString()})
+      on conflict do nothing returning id`;
+    return rows.length > 0;
+  }
+  async listInboxItems(userId: string, channel: string, from: Date, to: Date, limit: number) {
+    const rows = await this.sql<InboxItem[]>`
+      select * from inbox_items
+      where user_id = ${userId} and channel = ${channel} and occurred_at >= ${from} and occurred_at < ${to}
+      order by occurred_at desc limit ${limit}`;
+    return rows.map((r) => ({ ...r, occurred_at: new Date(r.occurred_at).toISOString(), created_at: new Date(r.created_at).toISOString() }));
+  }
+  async countInboxItems(userId: string, channel: string, from: Date, to: Date) {
+    const [row] = await this.sql<{ n: number }[]>`
+      select count(*)::int as n from inbox_items
+      where user_id = ${userId} and channel = ${channel} and occurred_at >= ${from} and occurred_at < ${to}`;
+    return row.n;
+  }
 }
 
 // ---------- Local JSON file (development only) ----------
@@ -166,6 +226,8 @@ type FileData = {
   connections: Connection[];
   conversations: Conversation[];
   messages: Message[];
+  channel_tokens?: { user_id: string; channel: string; token: string }[];
+  inbox_items?: InboxItem[];
 };
 
 class FileStore implements Store {
@@ -285,6 +347,41 @@ class FileStore implements Store {
     const iso = since.toISOString();
     return (await this.read()).messages.filter((m) => m.user_id === userId && m.role === "user" && m.created_at >= iso)
       .length;
+  }
+  async getChannelToken(userId: string, channel: string) {
+    return (await this.read()).channel_tokens?.find((t) => t.user_id === userId && t.channel === channel)?.token ?? null;
+  }
+  setChannelToken(userId: string, channel: string, token: string) {
+    return this.tx((d) => {
+      d.channel_tokens = (d.channel_tokens ?? []).filter((t) => !(t.user_id === userId && t.channel === channel));
+      d.channel_tokens.push({ user_id: userId, channel, token });
+    });
+  }
+  async findUserByChannelToken(channel: string, token: string) {
+    return (await this.read()).channel_tokens?.find((t) => t.channel === channel && t.token === token)?.user_id ?? null;
+  }
+  addInboxItem(i: NewInboxItem) {
+    return this.tx((d) => {
+      d.inbox_items ??= [];
+      if (i.external_id && d.inbox_items.some((x) => x.user_id === i.user_id && x.channel === i.channel && x.external_id === i.external_id)) {
+        return false;
+      }
+      d.inbox_items.push({ id: randomUUID(), created_at: now(), ...i, occurred_at: i.occurred_at ?? now() });
+      return true;
+    });
+  }
+  private async inboxRange(userId: string, channel: string, from: Date, to: Date) {
+    const a = from.toISOString();
+    const b = to.toISOString();
+    return ((await this.read()).inbox_items ?? [])
+      .filter((x) => x.user_id === userId && x.channel === channel && x.occurred_at >= a && x.occurred_at < b)
+      .sort((x, y) => y.occurred_at.localeCompare(x.occurred_at));
+  }
+  async listInboxItems(userId: string, channel: string, from: Date, to: Date, limit: number) {
+    return (await this.inboxRange(userId, channel, from, to)).slice(0, limit);
+  }
+  async countInboxItems(userId: string, channel: string, from: Date, to: Date) {
+    return (await this.inboxRange(userId, channel, from, to)).length;
   }
 }
 

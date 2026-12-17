@@ -1,6 +1,7 @@
 "use server";
 
 import bcrypt from "bcryptjs";
+import { randomBytes } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { currentUser, endSession, requireUser, startSession } from "@/lib/auth";
@@ -83,4 +84,11 @@ export async function deleteConversation(form: FormData) {
   await db().deleteConversation(user.id, String(form.get("id")));
   revalidatePath("/app", "layout");
   redirect("/app");
+}
+
+/** Create (or replace) the secret URL the user's website posts its forms to. */
+export async function setupForms() {
+  const user = await requireUser();
+  await db().setChannelToken(user.id, "form", randomBytes(24).toString("base64url"));
+  revalidatePath("/app", "layout");
 }

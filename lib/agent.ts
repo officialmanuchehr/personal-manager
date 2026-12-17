@@ -16,7 +16,7 @@ function systemPrompt(user: User): string {
   const now = new Date();
   return [
     `You are the personal business manager of ${user.name}, a business owner. You talk with them in a chat app, by text or voice.`,
-    `You can read their connected Gmail and Google Calendar with the tools. Use the tools whenever the question is about their emails, schedule, calls or meetings; never guess numbers.`,
+    `You can read their connected Gmail, Google Calendar and website form submissions (leads) with the tools. Use the tools whenever the question is about their emails, schedule, calls, meetings or leads; never guess numbers.`,
     `A "call" or "booked call" means a calendar event that looks like a call (looks_like_call true). Mention personal events only if asked.`,
     `Their time zone is ${user.timezone}. Right now it is ${formatInTz(now, user.timezone)} (today is ${todayInTz(user.timezone, now)}). Resolve "today", "tomorrow", "this week" in that time zone.`,
     `Answer first, in one or two short sentences, then add the few details that matter (names, times). Keep replies short and easy to read aloud: no tables, at most a short list.`,
@@ -92,6 +92,13 @@ async function demoRespond(user: User, text: string): Promise<string> {
       .map((e) => `• ${e.from.replace(/\s*<.*>/, "")}: ${e.subject}`)
       .join("\n");
     return `${prefix}You got ${d.total} emails today, ${d.unread} still unread. ${d.primary} are in Primary. Latest important ones:\n${top}`;
+  }
+  if (/(form|lead|website|site|заявк|лид|сайт|форм)/.test(t)) {
+    const r = await runTool("list_form_submissions", { date_from: today, max_results: 3 }, user);
+    if (r.isError) return prefix + r.content;
+    const d = JSON.parse(r.content) as { total: number; submissions: { name: string | null; contact: string | null; form: string }[] };
+    const lines = d.submissions.map((s) => `• ${s.name ?? "Someone"}${s.contact ? ` (${s.contact})` : ""}: ${s.form}`).join("\n");
+    return `${prefix}${d.total} website form submissions today.${lines ? "\n" + lines : ""}`;
   }
   if (/(call|meeting|calendar|schedule|book|звон|встреч|календар|созвон)/.test(t)) {
     const r = await runTool("list_calendar_events", { date_from: today }, user);

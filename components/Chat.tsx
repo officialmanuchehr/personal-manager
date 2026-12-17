@@ -22,7 +22,7 @@ const SUGGESTIONS = [
   "How many emails did I get today?",
   "How many calls are booked today?",
   "Summarise my unread emails",
-  "What does tomorrow look like?",
+  "Any new leads from my website today?",
 ];
 
 const LANGS = [

@@ -37,6 +37,8 @@ export default async function AdminPage() {
   const activeWeek = users.filter((u) => u.last_active && new Date(u.last_active).getTime() >= weekAgo).length;
   const googleReal = users.filter((u) => u.providers.includes("google")).length;
   const googleDemo = users.filter((u) => u.demo_providers.includes("google")).length;
+  const formsUsers = users.filter((u) => u.forms_connected).length;
+  const formsMonth = users.reduce((s, u) => s + u.forms_month, 0);
 
   const stats = [
     { label: "Users", value: users.length, note: `${users.length - withPlan.length} without a plan` },
@@ -68,6 +70,13 @@ export default async function AdminPage() {
       ok: Boolean(process.env.DATABASE_URL),
       status: process.env.DATABASE_URL ? "Connected" : "Local file",
       detail: `${users.length} users stored`,
+    },
+    {
+      icon: "chat",
+      name: "Website forms",
+      ok: true,
+      status: "Live",
+      detail: `${formsUsers} sites connected, ${formsMonth} submissions this month`,
     },
     { icon: "whatsapp", name: "WhatsApp", ok: null, status: "Coming soon", detail: "Shown to users as coming soon" },
     { icon: "telegram", name: "Telegram", ok: null, status: "Coming soon", detail: "Shown to users as coming soon" },
@@ -217,7 +226,10 @@ export default async function AdminPage() {
                     </td>
                     <td className="px-3 py-3 tabular-nums">{u.conversations}</td>
                     <td className="px-3 py-3">
-                      {u.providers.length + u.demo_providers.length === 0 && <span className="text-muted">None</span>}
+                      {u.providers.length + u.demo_providers.length === 0 && !u.forms_connected && <span className="text-muted">None</span>}
+                      {u.forms_connected && (
+                        <span className="mr-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11.5px] text-emerald-700">Website ({u.forms_month})</span>
+                      )}
                       {u.providers.map((p) => (
                         <span key={p} className="mr-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11.5px] text-emerald-700">
                           {PROVIDER_LABEL[p] ?? p}

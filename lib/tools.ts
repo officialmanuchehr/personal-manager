@@ -56,6 +56,23 @@ export const TOOLS: Anthropic.Tool[] = [
       additionalProperties: false,
     },
   },
+  {
+    name: "list_form_submissions",
+    description:
+      "Website form submissions (leads, contact requests, orders) between two dates (inclusive, user's time zone), newest first. " +
+      "Returns the total count and the latest submissions with name, contact, form name, time and all fields. " +
+      "Use for 'how many leads came from the website today?', 'who filled in the form?'.",
+    input_schema: {
+      type: "object",
+      properties: {
+        date_from: { type: "string", description: "First day, YYYY-MM-DD" },
+        date_to: { type: "string", description: "Last day, YYYY-MM-DD. Omit for a single day." },
+        max_results: { type: "integer", description: "1 to 25, default 10" },
+      },
+      required: ["date_from"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 type Input = Record<string, unknown>;
@@ -205,17 +222,43 @@ async function listEvents(input: Input, { user, google }: Ctx) {
   return { events };
 }
 
+async function listForms(input: Input, { user }: Ctx) {
+  const tz = user.timezone;
+  const { start, end } = range(input, tz);
+  const max = Math.min(25, Math.max(1, Number(input.max_results) || 10));
+  if (!(await db().getChannelToken(user.id, "form"))) {
+    throw new Error("Website forms are not connected. Tell the user to open Connections and set up Website forms.");
+  }
+  const [total, items] = await Promise.all([
+    db().countInboxItems(user.id, "form", start, end),
+    db().listInboxItems(user.id, "form", start, end, max),
+  ]);
+  return {
+    total,
+    submissions: items.map((i) => ({
+      form: i.subject,
+      name: i.sender_name,
+      contact: i.sender_contact,
+      time: formatInTz(new Date(i.occurred_at), tz),
+      fields: (i.data as { fields?: unknown }).fields ?? i.body,
+    })),
+  };
+}
+
 const HANDLERS: Record<string, (input: Input, ctx: Ctx) => Promise<unknown>> = {
   count_emails: countEmails,
   list_emails: listEmails,
   list_calendar_events: listEvents,
+  list_form_submissions: listForms,
 };
+
+const NEEDS_GOOGLE = new Set(["count_emails", "list_emails", "list_calendar_events"]);
 
 export async function runTool(name: string, input: Input, user: User): Promise<{ content: string; isError: boolean }> {
   const handler = HANDLERS[name];
   if (!handler) return { content: `Unknown tool ${name}`, isError: true };
-  const google = await db().getConnection(user.id, "google");
-  if (!google) return { content: NOT_CONNECTED, isError: true };
+  const google = NEEDS_GOOGLE.has(name) ? await db().getConnection(user.id, "google") : null;
+  if (NEEDS_GOOGLE.has(name) && !google) return { content: NOT_CONNECTED, isError: true };
   try {
     return { content: JSON.stringify(await handler(input, { user, google })), isError: false };
   } catch (e) {

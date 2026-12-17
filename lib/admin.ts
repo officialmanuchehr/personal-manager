@@ -35,6 +35,8 @@ export type AdminUserRow = {
   last_active: string | null;
   providers: string[];
   demo_providers: string[];
+  forms_connected: boolean;
+  forms_month: number;
 };
 
 const g = globalThis as unknown as { __adminSql?: postgres.Sql };
@@ -50,7 +52,9 @@ export async function adminUsers(monthStart: Date): Promise<AdminUserRow[]> {
         (select count(*)::int from conversations c where c.user_id = u.id) as conversations,
         (select max(m.created_at) from messages m where m.user_id = u.id) as last_active,
         coalesce((select array_agg(c.provider) from connections c where c.user_id = u.id and not c.demo), '{}') as providers,
-        coalesce((select array_agg(c.provider) from connections c where c.user_id = u.id and c.demo), '{}') as demo_providers
+        coalesce((select array_agg(c.provider) from connections c where c.user_id = u.id and c.demo), '{}') as demo_providers,
+        exists (select 1 from channel_tokens t where t.user_id = u.id and t.channel = 'form') as forms_connected,
+        (select count(*)::int from inbox_items i where i.user_id = u.id and i.channel = 'form' and i.occurred_at >= ${monthStart}) as forms_month
       from users u order by u.created_at desc limit 500`;
     return rows.map((r) => ({
       ...r,
@@ -61,7 +65,14 @@ export async function adminUsers(monthStart: Date): Promise<AdminUserRow[]> {
 
   // Local development: read the JSON file store.
   type Row = { id: string; user_id: string; role?: string; provider?: string; demo?: boolean; created_at: string };
-  let d: { users: User[]; connections: Row[]; conversations: Row[]; messages: Row[] };
+  let d: {
+    users: User[];
+    connections: Row[];
+    conversations: Row[];
+    messages: Row[];
+    channel_tokens?: { user_id: string; channel: string }[];
+    inbox_items?: { user_id: string; channel: string; occurred_at: string }[];
+  };
   try {
     d = JSON.parse(await fs.readFile(path.join(process.cwd(), ".data", "db.json"), "utf8"));
   } catch {
@@ -87,6 +98,8 @@ export async function adminUsers(monthStart: Date): Promise<AdminUserRow[]> {
         last_active: mine.length ? mine.map((m) => m.created_at).sort().at(-1)! : null,
         providers: conns.filter((c) => !c.demo).map((c) => c.provider!),
         demo_providers: conns.filter((c) => c.demo).map((c) => c.provider!),
+        forms_connected: Boolean(d.channel_tokens?.some((t) => t.user_id === u.id && t.channel === "form")),
+        forms_month: (d.inbox_items ?? []).filter((i) => i.user_id === u.id && i.channel === "form" && i.occurred_at >= iso).length,
       };
     });
 }
