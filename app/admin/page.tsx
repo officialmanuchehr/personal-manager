@@ -95,9 +95,9 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
     {
       icon: "telegram",
       name: tgs.bot ? `Telegram (@${tgs.bot})` : "Telegram",
-      ok: tgs.ok,
-      status: tgs.status,
-      detail: tgs.ok ? `${tgUsers} accounts connected, ${tgMonth} messages this month` : tgs.detail || "Press Connect webhook below",
+      ok: tgs.ok || tgUsers > 0,
+      status: tgs.ok ? "Live" : tgUsers > 0 ? "Own bots only" : tgs.status,
+      detail: `${tgUsers} accounts connected, ${tgMonth} messages this month${tgs.ok ? "" : ". Quick connect: " + (tgs.detail || "press Connect webhook below")}`,
     },
     { icon: "instagram", name: "Instagram", ok: null, status: "Coming soon", detail: "Shown to users as coming soon" },
     { icon: "ads", name: "Facebook Ads", ok: null, status: "Coming soon", detail: "Shown to users as coming soon" },

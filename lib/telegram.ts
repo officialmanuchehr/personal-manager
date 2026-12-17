@@ -1,6 +1,6 @@
 import "server-only";
 import { createHmac } from "node:crypto";
-import { authSecret } from "./crypto";
+import { authSecret, decrypt, encrypt } from "./crypto";
 import { db } from "./db";
 import { appUrl } from "./google";
 
@@ -13,6 +13,13 @@ import { appUrl } from "./google";
  *   telegram_link  one-time code for the t.me/<bot>?start=<code> link that proves who the Telegram user is
  *   telegram       the user's Telegram user id
  *   telegram_bc    the business connection id ("off:<id>" when paused or removed)
+ *
+ * A user can also bring their own bot (paste its BotFather token in Connections):
+ *   telegram_bot      their bot token, encrypted
+ *   telegram_hook     random id in their webhook URL /api/telegram/bot/<hook>
+ *   telegram_botname  their bot's @username
+ * Their bot then receives (a) direct messages clients send to the bot and (b) business chats,
+ * if they add the bot under Telegram Business > Chatbots. No separate linking step is needed.
  */
 
 const API = () => (process.env.TELEGRAM_API_BASE ?? "https://api.telegram.org").replace(/\/$/, "");
@@ -25,8 +32,8 @@ export const telegramWebhookSecret = () =>
 
 export const telegramWebhookUrl = () => `${appUrl()}/api/telegram/webhook`;
 
-export async function tg<T = unknown>(method: string, body: Record<string, unknown> = {}): Promise<T> {
-  const r = await fetch(`${API()}/bot${process.env.TELEGRAM_BOT_TOKEN}/${method}`, {
+export async function tg<T = unknown>(method: string, body: Record<string, unknown> = {}, token = process.env.TELEGRAM_BOT_TOKEN): Promise<T> {
+  const r = await fetch(`${API()}/bot${token}/${method}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
@@ -66,11 +73,61 @@ export async function telegramWebhookInfo() {
   return tg<{ url: string; pending_update_count: number; last_error_message?: string; last_error_date?: number }>("getWebhookInfo");
 }
 
-export type TgStatus = { linked: boolean; business: "none" | "on" | "off" };
+export type TgStatus = { linked: boolean; business: "none" | "on" | "off"; ownBot: string | null };
 
 export async function telegramStatus(userId: string): Promise<TgStatus> {
-  const [tgId, bc] = await Promise.all([db().getChannelToken(userId, "telegram"), db().getChannelToken(userId, "telegram_bc")]);
-  return { linked: Boolean(tgId), business: !bc ? "none" : bc.startsWith("off:") ? "off" : "on" };
+  const [tgId, bc, ownBot] = await Promise.all([
+    db().getChannelToken(userId, "telegram"),
+    db().getChannelToken(userId, "telegram_bc"),
+    db().getChannelToken(userId, "telegram_botname"),
+  ]);
+  return { linked: Boolean(tgId), business: !bc ? "none" : bc.startsWith("off:") ? "off" : "on", ownBot };
+}
+
+/** True when Telegram messages can arrive for this user (platform business link or their own bot). */
+export async function telegramConnected(userId: string): Promise<boolean> {
+  const s = await telegramStatus(userId);
+  return s.business === "on" || Boolean(s.ownBot);
+}
+
+// ---------- User's own bot ----------
+
+export const ownBotSecret = (hook: string) =>
+  createHmac("sha256", authSecret()).update("telegram-own-bot:" + hook).digest("base64url").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64);
+
+export const TOKEN_RE = /^\d{5,15}:[A-Za-z0-9_-]{30,50}$/;
+
+/** Checks the token with Telegram, points the bot's webhook at us and saves it. Returns the bot's @username. */
+export async function connectOwnBot(userId: string, token: string, hook: string): Promise<string> {
+  const me = await tg<{ username: string; can_connect_to_business?: boolean }>("getMe", {}, token);
+  await tg(
+    "setWebhook",
+    { url: `${appUrl()}/api/telegram/bot/${hook}`, secret_token: ownBotSecret(hook), allowed_updates: UPDATES },
+    token,
+  );
+  await db().setChannelToken(userId, "telegram_bot", encrypt(token));
+  await db().setChannelToken(userId, "telegram_hook", hook);
+  await db().setChannelToken(userId, "telegram_botname", me.username);
+  return me.username;
+}
+
+export async function disconnectOwnBot(userId: string) {
+  const enc = await db().getChannelToken(userId, "telegram_bot");
+  if (enc) {
+    try {
+      await tg("deleteWebhook", {}, decrypt(enc));
+    } catch {}
+  }
+  for (const c of ["telegram_bot", "telegram_hook", "telegram_botname"]) await db().deleteChannelToken(userId, c);
+  const bc = await db().getChannelToken(userId, "telegram_bc");
+  if (bc?.startsWith("own:")) await db().deleteChannelToken(userId, "telegram_bc");
+}
+
+export async function ownBotForHook(hook: string): Promise<{ userId: string; token: string } | null> {
+  const userId = await db().findUserByChannelToken("telegram_hook", hook);
+  if (!userId) return null;
+  const enc = await db().getChannelToken(userId, "telegram_bot");
+  return enc ? { userId, token: decrypt(enc) } : null;
 }
 
 // ---------- Update handling ----------
@@ -125,9 +182,9 @@ function messageBody(m: TgMessage): string {
   return m.caption ? `${kind} ${m.caption}` : kind;
 }
 
-async function reply(chatId: number, text: string) {
+async function reply(chatId: number, text: string, token?: string) {
   try {
-    await tg("sendMessage", { chat_id: chatId, text });
+    await tg("sendMessage", { chat_id: chatId, text }, token);
   } catch (e) {
     console.error("telegram reply failed", e);
   }
@@ -169,9 +226,9 @@ async function onBusinessConnection(c: TgBusinessConnection) {
   if (c.is_enabled) await reply(c.user_chat_id, "Connected. I'll keep track of your business chats from now on.");
 }
 
-async function onBusinessMessage(m: TgMessage) {
+async function onBusinessMessage(m: TgMessage, knownUserId?: string) {
   if (!m.business_connection_id) return;
-  const userId = await db().findUserByChannelToken("telegram_bc", m.business_connection_id);
+  const userId = knownUserId ?? (await db().findUserByChannelToken("telegram_bc", m.business_connection_id));
   if (!userId) return;
   const ownerTgId = await db().getChannelToken(userId, "telegram");
   const outgoing = Boolean(m.from && String(m.from.id) === ownerTgId);
@@ -185,6 +242,36 @@ async function onBusinessMessage(m: TgMessage) {
     subject: client.title ?? fullName(client) ?? (client.username ? `@${client.username}` : "Telegram chat"),
     body: messageBody(m).slice(0, 4000),
     data: { chat_id: m.chat.id, from_id: m.from?.id ?? null, outgoing },
+    occurred_at: new Date(m.date * 1000).toISOString(),
+  });
+}
+
+/** Updates for a user's own bot: the user is already known from the webhook URL. */
+export async function handleOwnBotUpdate(userId: string, token: string, u: TgUpdate) {
+  if (u.business_connection) {
+    const c = u.business_connection;
+    try {
+      await db().setChannelToken(userId, "telegram", String(c.user.id));
+    } catch {
+      // this Telegram account is already linked to another app account; keep going with the connection id
+    }
+    await db().setChannelToken(userId, "telegram_bc", c.is_enabled ? `own:${c.id}` : `off:${c.id}`);
+    if (c.is_enabled) await reply(c.user_chat_id, "Connected. I'll keep track of your business chats from now on.", token);
+    return;
+  }
+  if (u.business_message) return onBusinessMessage(u.business_message, userId);
+  const m = u.message;
+  if (!m || m.chat.type !== "private" || !m.from) return;
+  if (/^\/start\b/.test(m.text ?? "")) return; // a client opening the bot; nothing to store yet
+  await db().addInboxItem({
+    user_id: userId,
+    channel: "telegram",
+    external_id: `bot:${m.chat.id}:${m.message_id}`,
+    sender_name: fullName(m.from),
+    sender_contact: m.from.username ? `@${m.from.username}` : null,
+    subject: fullName(m.chat) ?? (m.chat.username ? `@${m.chat.username}` : "Telegram chat"),
+    body: messageBody(m).slice(0, 4000),
+    data: { chat_id: m.chat.id, from_id: m.from.id, outgoing: false, via: "bot" },
     occurred_at: new Date(m.date * 1000).toISOString(),
   });
 }

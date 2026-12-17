@@ -273,8 +273,8 @@ async function listChats(input: Input, { user }: Ctx) {
   const { start, end } = range(input, tz);
   const max = Math.min(25, Math.max(1, Number(input.max_chats) || 10));
   if (channel === "telegram") {
-    const bc = await db().getChannelToken(user.id, "telegram_bc");
-    if (!bc || bc.startsWith("off:")) {
+    const { telegramConnected } = await import("./telegram");
+    if (!(await telegramConnected(user.id))) {
       throw new Error("Telegram is not connected. Tell the user to open Connections and connect Telegram.");
     }
   }

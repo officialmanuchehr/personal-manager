@@ -57,7 +57,7 @@ export async function adminUsers(monthStart: Date): Promise<AdminUserRow[]> {
         coalesce((select array_agg(c.provider) from connections c where c.user_id = u.id and c.demo), '{}') as demo_providers,
         exists (select 1 from channel_tokens t where t.user_id = u.id and t.channel = 'form') as forms_connected,
         (select count(*)::int from inbox_items i where i.user_id = u.id and i.channel = 'form' and i.occurred_at >= ${monthStart}) as forms_month,
-        exists (select 1 from channel_tokens t where t.user_id = u.id and t.channel = 'telegram_bc' and t.token not like 'off:%') as telegram_on,
+        exists (select 1 from channel_tokens t where t.user_id = u.id and ((t.channel = 'telegram_bc' and t.token not like 'off:%') or t.channel = 'telegram_botname')) as telegram_on,
         (select count(*)::int from inbox_items i where i.user_id = u.id and i.channel = 'telegram' and i.occurred_at >= ${monthStart}) as telegram_month
       from users u order by u.created_at desc limit 500`;
     return rows.map((r) => ({
@@ -104,7 +104,7 @@ export async function adminUsers(monthStart: Date): Promise<AdminUserRow[]> {
         demo_providers: conns.filter((c) => c.demo).map((c) => c.provider!),
         forms_connected: Boolean(d.channel_tokens?.some((t) => t.user_id === u.id && t.channel === "form")),
         forms_month: (d.inbox_items ?? []).filter((i) => i.user_id === u.id && i.channel === "form" && i.occurred_at >= iso).length,
-        telegram_on: Boolean(d.channel_tokens?.some((t) => t.user_id === u.id && t.channel === "telegram_bc" && !t.token.startsWith("off:"))),
+        telegram_on: Boolean(d.channel_tokens?.some((t) => t.user_id === u.id && ((t.channel === "telegram_bc" && !t.token.startsWith("off:")) || t.channel === "telegram_botname"))),
         telegram_month: (d.inbox_items ?? []).filter((i) => i.user_id === u.id && i.channel === "telegram" && i.occurred_at >= iso).length,
       };
     });

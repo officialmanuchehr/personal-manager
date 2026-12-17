@@ -112,3 +112,28 @@ export async function connectTelegramWebhook() {
   }
   redirect(`/admin?telegram=${encodeURIComponent(result)}`);
 }
+
+/** Connect the user's own Telegram bot from the token BotFather gave them. */
+export async function saveTelegramBot(form: FormData) {
+  const user = await requireUser();
+  const token = String(form.get("token") ?? "").trim();
+  const { TOKEN_RE, connectOwnBot } = await import("@/lib/telegram");
+  if (!TOKEN_RE.test(token)) redirect("/app/connections?error=tg_token_format#telegram");
+  const hook = (await db().getChannelToken(user.id, "telegram_hook")) ?? randomBytes(18).toString("base64url");
+  let ok = true;
+  try {
+    await connectOwnBot(user.id, token, hook);
+  } catch (e) {
+    console.error("connect own bot failed", e);
+    ok = false;
+  }
+  revalidatePath("/app", "layout");
+  redirect(ok ? "/app/connections?connected=telegram#telegram" : "/app/connections?error=tg_token_rejected#telegram");
+}
+
+export async function removeTelegramBot() {
+  const user = await requireUser();
+  const { disconnectOwnBot } = await import("@/lib/telegram");
+  await disconnectOwnBot(user.id);
+  revalidatePath("/app", "layout");
+}

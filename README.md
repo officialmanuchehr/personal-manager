@@ -73,6 +73,7 @@ Incoming messages from every channel land in `inbox_items` (migration `002_inbox
 
 - **Website forms**: Connections > Connect website gives a secret `/api/forms/<token>` URL. Any form can POST to it (JSON, urlencoded or multipart).
 - **Telegram Business**: create a bot with @BotFather, turn on Business Mode for it, put its token in `TELEGRAM_BOT_TOKEN`, deploy, then press **Connect webhook** in `/admin`. Each user presses Connect Telegram, taps Start in the bot, and adds the bot under Telegram Settings > Telegram Business > Chatbots (needs Telegram Premium). The webhook is `/api/telegram/webhook`; its secret is derived from `AUTH_SECRET`.
+- **Telegram, own bot**: a user can instead paste their own BotFather token in Connections. The app checks it, sets that bot's webhook to `/api/telegram/bot/<hook>` and stores the token encrypted. Messages clients send to the bot (and business chats, if the user adds the bot under Telegram Business) land in the inbox. Works without `TELEGRAM_BOT_TOKEN`.
 
 ## Deploys
 

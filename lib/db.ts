@@ -84,6 +84,7 @@ export interface Store {
   getChannelToken(userId: string, channel: string): Promise<string | null>;
   setChannelToken(userId: string, channel: string, token: string): Promise<void>;
   findUserByChannelToken(channel: string, token: string): Promise<string | null>;
+  deleteChannelToken(userId: string, channel: string): Promise<void>;
   /** Returns false when an item with the same external_id already exists. */
   addInboxItem(item: NewInboxItem): Promise<boolean>;
   listInboxItems(userId: string, channel: string, from: Date, to: Date, limit: number): Promise<InboxItem[]>;
@@ -195,6 +196,9 @@ class PgStore implements Store {
     const [row] = await this.sql<{ user_id: string }[]>`
       select user_id from channel_tokens where channel = ${channel} and token = ${token}`;
     return row?.user_id ?? null;
+  }
+  async deleteChannelToken(userId: string, channel: string) {
+    await this.sql`delete from channel_tokens where user_id = ${userId} and channel = ${channel}`;
   }
   async addInboxItem(i: NewInboxItem) {
     const rows = await this.sql`
@@ -359,6 +363,11 @@ class FileStore implements Store {
   }
   async findUserByChannelToken(channel: string, token: string) {
     return (await this.read()).channel_tokens?.find((t) => t.channel === channel && t.token === token)?.user_id ?? null;
+  }
+  deleteChannelToken(userId: string, channel: string) {
+    return this.tx((d) => {
+      d.channel_tokens = (d.channel_tokens ?? []).filter((t) => !(t.user_id === userId && t.channel === channel));
+    });
   }
   addInboxItem(i: NewInboxItem) {
     return this.tx((d) => {
