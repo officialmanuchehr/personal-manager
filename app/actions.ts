@@ -96,6 +96,8 @@ export async function setupForms() {
 export async function setupTelegram() {
   const user = await requireUser();
   await db().setChannelToken(user.id, "telegram_link", randomBytes(18).toString("base64url"));
+  const { ensureTelegramWebhook } = await import("@/lib/telegram");
+  await ensureTelegramWebhook();
   revalidatePath("/app", "layout");
 }
 

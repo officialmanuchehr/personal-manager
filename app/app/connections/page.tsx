@@ -37,6 +37,7 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
   const tgConnected = tgStatus.business === "on" || Boolean(tgStatus.ownBot);
   const [tgBot, tgLink] = tgOn && !tgConnected ? await Promise.all([botUsername(), db().getChannelToken(user.id, "telegram_link")]) : [null, null];
   const tgDeepLink = tgBot && tgLink ? `https://t.me/${tgBot}?start=${tgLink}` : null;
+  const tgAppLink = tgBot && tgLink ? `tg://resolve?domain=${tgBot}&start=${tgLink}` : null;
   const recentTg = tgConnected
     ? (await db().listInboxItems(user.id, "telegram", new Date(Date.now() - 7 * 864e5), new Date(Date.now() + 864e5), 30))
         .filter((m) => !(m.data as { outgoing?: boolean }).outgoing)
@@ -176,11 +177,19 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
                   {tgDeepLink ? (
                     <ol className="mt-2 list-decimal space-y-2 pl-5 text-[13.5px]">
                       <li className={tgStatus.linked ? "text-muted line-through" : ""}>
-                        Open{" "}
-                        <a href={tgDeepLink} target="_blank" rel="noreferrer" className="font-medium underline">
-                          @{tgBot}
-                        </a>{" "}
-                        in Telegram and press <b>Start</b>.
+                        Open the bot <b>@{tgBot}</b> and press <b>Start</b>:
+                        <span className="mt-2 flex flex-wrap gap-2">
+                          <a href={tgAppLink!} className="rounded-full bg-[#229ed9] px-4 py-2 text-[13px] font-medium text-white hover:opacity-90">
+                            Open in Telegram app
+                          </a>
+                          <a href={tgDeepLink} target="_blank" rel="noreferrer" className="rounded-full border border-line px-4 py-2 text-[13px] hover:bg-paper">
+                            Open t.me link
+                          </a>
+                        </span>
+                        <span className="mt-2 block text-[12.5px] text-muted">
+                          If neither opens: search for <b>@{tgBot}</b> in Telegram and send it this message:
+                        </span>
+                        <CopyBox label="" text={`/start ${tgLink}`} />
                       </li>
                       <li>
                         In Telegram go to <b>Settings &gt; Telegram Business &gt; Chatbots</b>, add <b>@{tgBot}</b> and choose which chats it can read.

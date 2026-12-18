@@ -34,7 +34,7 @@ export function Check({ className = "" }: { className?: string }) {
   );
 }
 
-type IconName = "mail" | "calendar" | "whatsapp" | "telegram" | "instagram" | "ads" | "mic" | "chat";
+type IconName = "mail" | "calendar" | "whatsapp" | "telegram" | "instagram" | "ads" | "mic" | "chat" | "web";
 
 export function ServiceIcon({ name, size = 36 }: { name: IconName; size?: number }) {
   const bg: Record<IconName, string> = {
@@ -46,6 +46,7 @@ export function ServiceIcon({ name, size = 36 }: { name: IconName; size?: number
     ads: "#eaf0fb",
     mic: "#fdeee8",
     chat: "#efeee9",
+    web: "#eef6ee",
   };
   const fg: Record<IconName, string> = {
     mail: "#d93025",
@@ -56,8 +57,15 @@ export function ServiceIcon({ name, size = 36 }: { name: IconName; size?: number
     ads: "#1877f2",
     mic: "#e8603c",
     chat: "#121212",
+    web: "#2f7d32",
   };
   const paths: Record<IconName, React.ReactNode> = {
+    web: (
+      <>
+        <circle cx="12" cy="12" r="8.5" />
+        <path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.4 3.5 8.5s-1 5.9-3.5 8.5c-2.5-2.6-3.5-5.4-3.5-8.5s1-5.9 3.5-8.5z" />
+      </>
+    ),
     mail: (
       <>
         <rect x="3" y="5.5" width="18" height="13" rx="2.5" />

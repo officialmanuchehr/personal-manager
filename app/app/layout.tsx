@@ -46,6 +46,20 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       </nav>
 
       <div className="space-y-0.5 border-t border-line pt-3">
+        <p className="px-3 pb-1 text-[11px] font-medium uppercase tracking-[0.14em] text-muted">Dashboards</p>
+        <Link href="/app/dashboards/form" className="flex items-center gap-3 rounded-xl px-3 py-1.5 text-[13.5px] hover:bg-white">
+          <ServiceIcon name="web" size={26} />
+          <span className="flex-1">Website forms</span>
+        </Link>
+        <Link href="/app/dashboards/telegram" className="flex items-center gap-3 rounded-xl px-3 py-1.5 text-[13.5px] hover:bg-white">
+          <ServiceIcon name="telegram" size={26} />
+          <span className="flex-1">Telegram</span>
+        </Link>
+        <Link href="/app/dashboards/whatsapp" className="flex items-center gap-3 rounded-xl px-3 py-1.5 text-[13.5px] hover:bg-white">
+          <ServiceIcon name="whatsapp" size={26} />
+          <span className="flex-1">WhatsApp</span>
+        </Link>
+        <div className="my-1.5 border-t border-line" />
         {isAdmin(user) && (
           <a href="/admin" className="flex items-center gap-3 rounded-xl px-3 py-2 text-[13.5px] hover:bg-white">
             <ServiceIcon name="ads" size={26} />

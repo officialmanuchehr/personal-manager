@@ -113,6 +113,9 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
           </span>
         </div>
         <div className="flex items-center gap-2 text-[13px]">
+          <Link href="/app/dashboards/form" className="rounded-full px-4 py-2 hover:bg-white">
+            Lead dashboards
+          </Link>
           <Link href="/app" className="rounded-full px-4 py-2 hover:bg-white">
             Open chat
           </Link>

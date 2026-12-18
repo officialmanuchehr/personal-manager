@@ -69,6 +69,17 @@ export async function registerTelegramWebhook() {
   });
 }
 
+/** Makes sure the platform bot's webhook points here; cheap when it already does. */
+export async function ensureTelegramWebhook() {
+  if (!telegramConfigured()) return;
+  try {
+    const info = await telegramWebhookInfo();
+    if (info.url !== telegramWebhookUrl()) await registerTelegramWebhook();
+  } catch (e) {
+    console.error("ensureTelegramWebhook failed", e);
+  }
+}
+
 export async function telegramWebhookInfo() {
   return tg<{ url: string; pending_update_count: number; last_error_message?: string; last_error_date?: number }>("getWebhookInfo");
 }
