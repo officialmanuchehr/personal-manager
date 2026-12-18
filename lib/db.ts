@@ -85,6 +85,8 @@ export interface Store {
   setChannelToken(userId: string, channel: string, token: string): Promise<void>;
   findUserByChannelToken(channel: string, token: string): Promise<string | null>;
   deleteChannelToken(userId: string, channel: string): Promise<void>;
+  getSetting(userId: string, key: string): Promise<string | null>;
+  setSetting(userId: string, key: string, value: string): Promise<void>;
   /** Returns false when an item with the same external_id already exists. */
   addInboxItem(item: NewInboxItem): Promise<boolean>;
   listInboxItems(userId: string, channel: string, from: Date, to: Date, limit: number): Promise<InboxItem[]>;
@@ -216,6 +218,15 @@ class PgStore implements Store {
       select user_id from channel_tokens where channel = ${channel} and token = ${token}`;
     return row?.user_id ?? null;
   }
+  async getSetting(userId: string, key: string) {
+    const [row] = await this.sql<{ value: string }[]>`select value from user_settings where user_id = ${userId} and key = ${key}`;
+    return row?.value ?? null;
+  }
+  async setSetting(userId: string, key: string, value: string) {
+    await this.sql`
+      insert into user_settings (user_id, key, value) values (${userId}, ${key}, ${value})
+      on conflict (user_id, key) do update set value = excluded.value, updated_at = now()`;
+  }
   async deleteChannelToken(userId: string, channel: string) {
     await this.sql`delete from channel_tokens where user_id = ${userId} and channel = ${channel}`;
   }
@@ -251,6 +262,7 @@ type FileData = {
   messages: Message[];
   channel_tokens?: { user_id: string; channel: string; token: string }[];
   inbox_items?: InboxItem[];
+  settings?: { user_id: string; key: string; value: string }[];
 };
 
 class FileStore implements Store {
@@ -382,6 +394,15 @@ class FileStore implements Store {
   }
   async findUserByChannelToken(channel: string, token: string) {
     return (await this.read()).channel_tokens?.find((t) => t.channel === channel && t.token === token)?.user_id ?? null;
+  }
+  async getSetting(userId: string, key: string) {
+    return (await this.read()).settings?.find((x) => x.user_id === userId && x.key === key)?.value ?? null;
+  }
+  setSetting(userId: string, key: string, value: string) {
+    return this.tx((d) => {
+      d.settings = (d.settings ?? []).filter((x) => !(x.user_id === userId && x.key === key));
+      d.settings.push({ user_id: userId, key, value });
+    });
   }
   deleteChannelToken(userId: string, channel: string) {
     return this.tx((d) => {

@@ -139,3 +139,15 @@ export async function removeTelegramBot() {
   await disconnectOwnBot(user.id);
   revalidatePath("/app", "layout");
 }
+
+export async function saveBotTexts(form: FormData) {
+  const user = await requireUser();
+  const clean = (k: string) => String(form.get(k) ?? "").trim().slice(0, 1000);
+  const greeting = clean("greeting");
+  const thanks = clean("thanks");
+  if (greeting) await db().setSetting(user.id, "tg_greeting", greeting);
+  if (thanks) await db().setSetting(user.id, "tg_thanks", thanks);
+  await db().setSetting(user.id, "tg_autoreply", form.get("enabled") ? "on" : "off");
+  revalidatePath("/app/connections");
+  redirect("/app/connections?saved=bot#telegram");
+}

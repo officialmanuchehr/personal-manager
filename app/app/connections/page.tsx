@@ -1,10 +1,10 @@
-import { connectDemo, disconnect, removeTelegramBot, saveTelegramBot, setupForms, setupTelegram } from "@/app/actions";
+import { connectDemo, disconnect, removeTelegramBot, saveBotTexts, saveTelegramBot, setupForms, setupTelegram } from "@/app/actions";
 import { CopyBox } from "@/components/CopyBox";
 import { ServiceIcon } from "@/components/ui";
 import { requirePlanUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { appUrl, googleConfigured } from "@/lib/google";
-import { botUsername, telegramConfigured, telegramStatus } from "@/lib/telegram";
+import { botTexts, botUsername, telegramConfigured, telegramStatus } from "@/lib/telegram";
 import { formatInTz } from "@/lib/time";
 
 const ERRORS: Record<string, string> = {
@@ -37,6 +37,7 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
   const tgConnected = tgStatus.business === "on" || Boolean(tgStatus.ownBot);
   const [tgBot, tgLink] = tgOn && !tgConnected ? await Promise.all([botUsername(), db().getChannelToken(user.id, "telegram_link")]) : [null, null];
   const tgDeepLink = tgBot && tgLink ? `https://t.me/${tgBot}?start=${tgLink}` : null;
+  const texts = tgStatus.ownBot ? await botTexts(user.id) : null;
   const tgAppLink = tgBot && tgLink ? `tg://resolve?domain=${tgBot}&start=${tgLink}` : null;
   const recentTg = tgConnected
     ? (await db().listInboxItems(user.id, "telegram", new Date(Date.now() - 7 * 864e5), new Date(Date.now() + 864e5), 30))
@@ -236,6 +237,27 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
 
           {tgConnected && (
             <div className="mt-5 border-t border-line pt-4">
+              {texts && (
+                <form action={saveBotTexts} className="mb-5 space-y-3 rounded-2xl bg-paper/70 p-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="text-[13.5px] font-medium">Auto-replies from @{tgStatus.ownBot}</p>
+                    <label className="flex items-center gap-2 text-[13px]">
+                      <input type="checkbox" name="enabled" defaultChecked={texts.enabled} className="h-4 w-4 accent-[#229ed9]" />
+                      On
+                    </label>
+                  </div>
+                  {sp.saved === "bot" && <p className="text-[13px] text-emerald-700">Saved.</p>}
+                  <label className="block text-[12.5px] text-muted">
+                    Greeting, sent when a client opens the bot
+                    <textarea name="greeting" rows={3} defaultValue={texts.greeting} maxLength={1000} className="mt-1 w-full rounded-xl border border-line bg-white px-3 py-2 text-[13.5px] text-ink outline-none focus:border-ink" />
+                  </label>
+                  <label className="block text-[12.5px] text-muted">
+                    Reply after the client writes what they need
+                    <textarea name="thanks" rows={2} defaultValue={texts.thanks} maxLength={1000} className="mt-1 w-full rounded-xl border border-line bg-white px-3 py-2 text-[13.5px] text-ink outline-none focus:border-ink" />
+                  </label>
+                  <button className="rounded-full bg-ink px-4 py-2 text-[13px] font-medium text-white hover:bg-ink/85">Save</button>
+                </form>
+              )}
               {tgStatus.ownBot && tgStatus.business !== "on" && (
                 <p className="mb-3 text-[13px] text-muted">
                   Tip: with Telegram Premium, turn on Business Mode for @{tgStatus.ownBot} in BotFather and add it under Settings &gt; Telegram Business &gt;

@@ -257,6 +257,31 @@ async function onBusinessMessage(m: TgMessage, knownUserId?: string) {
   });
 }
 
+// ---------- Own bot auto-replies ----------
+
+export const DEFAULT_GREETING =
+  "Hello! 👋 Thanks for writing to us. How can we help? Tell us what you need, and please leave your name and phone number.";
+export const DEFAULT_THANKS = "Thank you! We've passed your request to our manager. They will get in touch with you soon.";
+
+export async function botTexts(userId: string) {
+  const [greeting, thanks, on] = await Promise.all([
+    db().getSetting(userId, "tg_greeting"),
+    db().getSetting(userId, "tg_thanks"),
+    db().getSetting(userId, "tg_autoreply"),
+  ]);
+  return { greeting: greeting ?? DEFAULT_GREETING, thanks: thanks ?? DEFAULT_THANKS, enabled: on !== "off" };
+}
+
+/** Thanks a client once per conversation: only when they haven't written in the last 12 hours. */
+async function isNewConversation(userId: string, chatId: number, messageId: number) {
+  const since = new Date(Date.now() - 12 * 3600e3);
+  const recent = await db().listInboxItems(userId, "telegram", since, new Date(Date.now() + 60e3), 500);
+  return !recent.some((i) => {
+    const d = i.data as { chat_id?: number; outgoing?: boolean; via?: string };
+    return d.chat_id === chatId && d.via === "bot" && !d.outgoing && i.external_id !== `bot:${chatId}:${messageId}`;
+  });
+}
+
 /** Updates for a user's own bot: the user is already known from the webhook URL. */
 export async function handleOwnBotUpdate(userId: string, token: string, u: TgUpdate) {
   if (u.business_connection) {
@@ -273,8 +298,14 @@ export async function handleOwnBotUpdate(userId: string, token: string, u: TgUpd
   if (u.business_message) return onBusinessMessage(u.business_message, userId);
   const m = u.message;
   if (!m || m.chat.type !== "private" || !m.from) return;
-  if (/^\/start\b/.test(m.text ?? "")) return; // a client opening the bot; nothing to store yet
-  await db().addInboxItem({
+  const texts = await botTexts(userId);
+  if (/^\/start\b/.test(m.text ?? "")) {
+    // a client opening the bot: greet them and ask what they need
+    if (texts.enabled) await reply(m.chat.id, texts.greeting, token);
+    return;
+  }
+  const firstInConversation = texts.enabled && (await isNewConversation(userId, m.chat.id, m.message_id));
+  const stored = await db().addInboxItem({
     user_id: userId,
     channel: "telegram",
     external_id: `bot:${m.chat.id}:${m.message_id}`,
@@ -285,6 +316,7 @@ export async function handleOwnBotUpdate(userId: string, token: string, u: TgUpd
     data: { chat_id: m.chat.id, from_id: m.from.id, outgoing: false, via: "bot" },
     occurred_at: new Date(m.date * 1000).toISOString(),
   });
+  if (stored && firstInConversation) await reply(m.chat.id, texts.thanks, token);
 }
 
 export async function handleTelegramUpdate(u: TgUpdate) {
