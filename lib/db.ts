@@ -98,22 +98,24 @@ const now = () => new Date().toISOString();
 // ---------- Postgres (Supabase) ----------
 
 /**
- * On Vercel every warm function instance holds its own connections. Supabase's session pooler
- * (port 5432) allows only ~15 clients in total, so it runs out after a few deploys. The
- * transaction pooler (port 6543) on the same host is built for serverless, so use it.
+ * Supabase pooler notes (learned the hard way):
+ * - Transaction mode (port 6543) hangs with postgres.js when queries run in parallel on one
+ *   connection (pipelining): backends sit in ClientRead until the function times out.
+ * - Session mode (port 5432) allows only ~15 clients in total, and every warm Vercel
+ *   instance holds its own. So: session mode, one connection per instance, released fast.
  */
 export function pgUrl(url: string): string {
   try {
     const u = new URL(url);
-    if (u.hostname.endsWith(".pooler.supabase.com") && (u.port === "5432" || u.port === "")) u.port = "6543";
+    if (u.hostname.endsWith(".pooler.supabase.com") && u.port === "6543") u.port = "5432";
     return u.toString();
   } catch {
     return url;
   }
 }
 
-export function pgClient(url: string, max = 3): postgres.Sql {
-  return postgres(pgUrl(url), { prepare: false, max, idle_timeout: 20, connect_timeout: 10 });
+export function pgClient(url: string, max = 1): postgres.Sql {
+  return postgres(pgUrl(url), { prepare: false, max, idle_timeout: 5, max_lifetime: 60 * 5, connect_timeout: 10 });
 }
 
 class PgStore implements Store {
