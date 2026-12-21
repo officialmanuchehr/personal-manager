@@ -1,7 +1,9 @@
 import Link from "next/link";
-import { connectTelegramWebhook, logout } from "@/app/actions";
+import { adminResetLink, connectTelegramWebhook, logout } from "@/app/actions";
 import { Logo, ServiceIcon } from "@/components/ui";
 import { adminUsers, requireAdmin } from "@/lib/admin";
+import { db } from "@/lib/db";
+import { CopyBox } from "@/components/CopyBox";
 import { googleConfigured } from "@/lib/google";
 import { PLANS, getPlan } from "@/lib/plans";
 import { botUsername, telegramConfigured, telegramWebhookInfo, telegramWebhookUrl } from "@/lib/telegram";
@@ -35,7 +37,7 @@ async function telegramState() {
 export default async function AdminPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const admin = await requireAdmin();
   const sp = await searchParams;
-  const tgs = await telegramState();
+  const [tgs, feedback] = await Promise.all([telegramState(), db().listFeedback(20)]);
   const monthStart = new Date();
   monthStart.setUTCDate(1);
   monthStart.setUTCHours(0, 0, 0, 0);
@@ -216,7 +218,17 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
         </section>
       )}
 
-      <section className="mt-3 overflow-hidden rounded-3xl border border-line bg-white/70">
+      {sp.reset_link && (
+        <section className="mt-3 rounded-3xl border border-amber-200 bg-amber-50/60 p-5 text-[13px]">
+          <p className="font-medium">
+            Password reset link for {users.find((u) => u.id === sp.reset_for)?.email ?? "user"} (one use, valid 48 hours)
+          </p>
+          <p className="text-muted">Send it to them privately. Opening it lets them set a new password.</p>
+          <CopyBox label="" text={sp.reset_link} />
+        </section>
+      )}
+
+      <section id="users" className="mt-3 overflow-hidden rounded-3xl border border-line bg-white/70">
         <div className="flex items-center justify-between px-5 pt-5 pb-3">
           <h2 className="text-[15px] font-medium">Users</h2>
           <span className="text-[12px] text-muted">{users.length} total</span>
@@ -231,13 +243,14 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
                 <th className="px-3 py-2.5 font-medium">Chats</th>
                 <th className="px-3 py-2.5 font-medium">Connected</th>
                 <th className="px-3 py-2.5 font-medium">Signed up</th>
-                <th className="px-5 py-2.5 font-medium">Last active</th>
+                <th className="px-3 py-2.5 font-medium">Last active</th>
+                <th className="px-5 py-2.5 font-medium"></th>
               </tr>
             </thead>
             <tbody>
               {users.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="px-5 py-8 text-center text-muted">
+                  <td colSpan={8} className="px-5 py-8 text-center text-muted">
                     No users yet.
                   </td>
                 </tr>
@@ -290,13 +303,40 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
                       ))}
                     </td>
                     <td className="px-3 py-3 text-muted">{fmt(u.created_at)}</td>
-                    <td className="px-5 py-3 text-muted">{fmt(u.last_active)}</td>
+                    <td className="px-3 py-3 text-muted">{fmt(u.last_active)}</td>
+                    <td className="px-5 py-3 text-right">
+                      <form action={adminResetLink}>
+                        <input type="hidden" name="userId" value={u.id} />
+                        <button className="whitespace-nowrap rounded-full border border-line px-3 py-1 text-[12px] hover:bg-white">Reset link</button>
+                      </form>
+                    </td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
         </div>
+      </section>
+      <section className="mt-3 rounded-3xl border border-line bg-white/70 p-5">
+        <div className="flex items-baseline justify-between">
+          <h2 className="text-[15px] font-medium">Feedback</h2>
+          <span className="text-[12px] text-muted">latest {feedback.length}</span>
+        </div>
+        {feedback.length === 0 ? (
+          <p className="mt-2 text-[13px] text-muted">No feedback yet. Users send it with the 💡 button in the sidebar.</p>
+        ) : (
+          <ul className="mt-3 divide-y divide-line text-[13px]">
+            {feedback.map((f) => (
+              <li key={f.id} className="py-2.5">
+                <p className="whitespace-pre-wrap">{f.message}</p>
+                <p className="mt-0.5 text-[12px] text-muted">
+                  {f.user_name ?? "Deleted user"} · {f.user_email ?? ""}
+                  {f.page ? ` · ${f.page}` : ""} · {fmt(f.created_at)}
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
     </main>
   );

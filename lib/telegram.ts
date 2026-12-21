@@ -3,6 +3,7 @@ import { createHmac } from "node:crypto";
 import { authSecret, decrypt, encrypt } from "./crypto";
 import { db } from "./db";
 import { appUrl } from "./google";
+import { alertNewItem, isFirstInConversation, tryEnableAlerts } from "./alerts";
 
 /**
  * Telegram Business: one platform bot (token in TELEGRAM_BOT_TOKEN) that each user adds in
@@ -204,6 +205,10 @@ async function reply(chatId: number, text: string, token?: string) {
 async function onPrivateMessage(m: TgMessage) {
   if (m.chat.type !== "private" || !m.from) return;
   const code = /^\/start\s+([A-Za-z0-9_-]{16,80})$/.exec(m.text?.trim() ?? "")?.[1];
+  if (code && (await tryEnableAlerts(code, m.chat.id, "platform"))) {
+    await reply(m.chat.id, ALERTS_ON);
+    return;
+  }
   if (!code) {
     await reply(m.chat.id, "Hi! I'm your business assistant bot. To connect, open Connections in the app and press Connect Telegram.");
     return;
@@ -244,7 +249,7 @@ async function onBusinessMessage(m: TgMessage, knownUserId?: string) {
   const ownerTgId = await db().getChannelToken(userId, "telegram");
   const outgoing = Boolean(m.from && String(m.from.id) === ownerTgId);
   const client = m.chat; // in a business chat, the chat is the client
-  await db().addInboxItem({
+  const item = {
     user_id: userId,
     channel: "telegram",
     external_id: `${m.chat.id}:${m.message_id}`,
@@ -254,8 +259,14 @@ async function onBusinessMessage(m: TgMessage, knownUserId?: string) {
     body: messageBody(m).slice(0, 4000),
     data: { chat_id: m.chat.id, from_id: m.from?.id ?? null, outgoing },
     occurred_at: new Date(m.date * 1000).toISOString(),
-  });
+  };
+  const stored = await db().addInboxItem(item);
+  if (stored && !outgoing && (await isFirstInConversation(userId, m.chat.id, item.external_id))) await alertNewItem(item);
 }
+
+const ALERTS_ON =
+  "✅ Уведомления включены. Я буду присылать сюда каждую новую заявку и сообщение, а утром — сводку.\n\n" +
+  "✅ Alerts are on. New leads and messages will come here, plus a morning summary.";
 
 // ---------- Own bot auto-replies ----------
 
@@ -299,13 +310,18 @@ export async function handleOwnBotUpdate(userId: string, token: string, u: TgUpd
   const m = u.message;
   if (!m || m.chat.type !== "private" || !m.from) return;
   const texts = await botTexts(userId);
+  const startCode = /^\/start\s+([A-Za-z0-9_-]{16,80})$/.exec(m.text?.trim() ?? "")?.[1];
+  if (startCode && (await tryEnableAlerts(startCode, m.chat.id, "own", userId))) {
+    await reply(m.chat.id, ALERTS_ON, token);
+    return;
+  }
   if (/^\/start\b/.test(m.text ?? "")) {
     // a client opening the bot: greet them and ask what they need
     if (texts.enabled) await reply(m.chat.id, texts.greeting, token);
     return;
   }
   const firstInConversation = texts.enabled && (await isNewConversation(userId, m.chat.id, m.message_id));
-  const stored = await db().addInboxItem({
+  const item = {
     user_id: userId,
     channel: "telegram",
     external_id: `bot:${m.chat.id}:${m.message_id}`,
@@ -315,8 +331,10 @@ export async function handleOwnBotUpdate(userId: string, token: string, u: TgUpd
     body: messageBody(m).slice(0, 4000),
     data: { chat_id: m.chat.id, from_id: m.from.id, outgoing: false, via: "bot" },
     occurred_at: new Date(m.date * 1000).toISOString(),
-  });
+  };
+  const stored = await db().addInboxItem(item);
   if (stored && firstInConversation) await reply(m.chat.id, texts.thanks, token);
+  if (stored && (await isFirstInConversation(userId, m.chat.id, item.external_id))) await alertNewItem(item);
 }
 
 export async function handleTelegramUpdate(u: TgUpdate) {

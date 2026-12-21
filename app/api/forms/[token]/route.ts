@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { readFormBody, summarizeForm } from "@/lib/forms";
+import { alertNewItem } from "@/lib/alerts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -49,7 +50,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     try {
       page = referer ? new URL(referer).pathname : null;
     } catch {}
-    await db().addInboxItem({
+    const item = {
       user_id: userId,
       channel: "form",
       external_id: null,
@@ -58,7 +59,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
       subject: (fields._form || fields.form_name || page || "Website form").slice(0, 120),
       body: s.body,
       data: { fields: s.visible, email: s.email, phone: s.phone, page_url: referer, user_agent: req.headers.get("user-agent")?.slice(0, 200) ?? null },
-    });
+    };
+    if (await db().addInboxItem(item)) await alertNewItem(item);
   }
 
   if (wantsHtml) {

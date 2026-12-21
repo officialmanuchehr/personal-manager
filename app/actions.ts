@@ -151,3 +151,90 @@ export async function saveBotTexts(form: FormData) {
   revalidatePath("/app/connections");
   redirect("/app/connections?saved=bot#telegram");
 }
+
+// ---------- Telegram alerts ----------
+
+export async function alertsTest() {
+  const user = await requireUser();
+  const { notifyOwner } = await import("@/lib/alerts");
+  const ok = await notifyOwner(user.id, "🔔 Тестовое уведомление. Всё работает!\n🔔 Test alert. It works!");
+  redirect(`/app/connections?alerts=${ok ? "test_ok" : "test_failed"}#alerts`);
+}
+
+export async function alertsOff() {
+  const user = await requireUser();
+  const { disableAlerts, alertCode } = await import("@/lib/alerts");
+  await disableAlerts(user.id);
+  await alertCode(user.id, true);
+  revalidatePath("/app/connections");
+}
+
+export async function alertsSummary(form: FormData) {
+  const user = await requireUser();
+  await db().setSetting(user.id, "tg_summary", form.get("summary") ? "on" : "off");
+  redirect("/app/connections?alerts=saved#alerts");
+}
+
+// ---------- Password reset ----------
+
+async function makeResetLink(userId: string) {
+  const { createHash } = await import("node:crypto");
+  const { appUrl } = await import("@/lib/google");
+  const token = randomBytes(32).toString("base64url");
+  await db().createPasswordReset(userId, createHash("sha256").update(token).digest("hex"), new Date(Date.now() + 48 * 3600e3));
+  return `${appUrl()}/reset/${token}`;
+}
+
+/** Admin: create a one-time reset link to send to a user by hand. */
+export async function adminResetLink(form: FormData) {
+  const { requireAdmin } = await import("@/lib/admin");
+  await requireAdmin();
+  const userId = String(form.get("userId") ?? "");
+  if (!(await db().getUserById(userId))) redirect("/admin");
+  const link = await makeResetLink(userId);
+  redirect(`/admin?reset_for=${encodeURIComponent(userId)}&reset_link=${encodeURIComponent(link)}#users`);
+}
+
+export type ResetState = { error?: string; sent?: boolean } | undefined;
+
+/** Forgot password: sends the link to the user's Telegram if they turned alerts on. Same answer either way. */
+export async function forgotPassword(_: ResetState, form: FormData): Promise<ResetState> {
+  const email = String(form.get("email") ?? "").trim().toLowerCase();
+  if (!emailOk(email)) return { error: "Enter the email you signed up with." };
+  const user = await db().getUserByEmail(email);
+  if (user) {
+    const { notifyOwner } = await import("@/lib/alerts");
+    const link = await makeResetLink(user.id);
+    await notifyOwner(user.id, `🔑 Ссылка для смены пароля (действует 48 часов):\n${link}\n\nPassword reset link (valid 48 hours). If you didn't ask for it, ignore this message.`);
+  }
+  return { sent: true };
+}
+
+export async function resetPassword(_: ResetState, form: FormData): Promise<ResetState> {
+  const { createHash } = await import("node:crypto");
+  const token = String(form.get("token") ?? "");
+  const password = String(form.get("password") ?? "");
+  if (password.length < 8) return { error: "Password must be at least 8 characters." };
+  const userId = await db().usePasswordReset(createHash("sha256").update(token).digest("hex"));
+  if (!userId) return { error: "This link has expired or was already used. Ask for a new one." };
+  await db().setPassword(userId, await bcrypt.hash(password, 10));
+  await startSession(userId);
+  redirect("/app");
+}
+
+// ---------- Feedback ----------
+
+export async function sendFeedback(_: { ok?: boolean; error?: string } | undefined, form: FormData) {
+  const user = await requireUser();
+  const message = String(form.get("message") ?? "").trim().slice(0, 4000);
+  const page = String(form.get("page") ?? "").slice(0, 200) || null;
+  if (message.length < 3) return { error: "Write a few words first." };
+  await db().addFeedback({ user_id: user.id, message, page });
+  const { notifyOwner } = await import("@/lib/alerts");
+  const admins = (process.env.ADMIN_EMAILS ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
+  for (const email of admins) {
+    const admin = await db().getUserByEmail(email);
+    if (admin) await notifyOwner(admin.id, `📝 Отзыв от ${user.name} (${user.email})${page ? ` · ${page}` : ""}:\n\n${message}`);
+  }
+  return { ok: true };
+}

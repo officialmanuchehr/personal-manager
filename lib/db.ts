@@ -59,6 +59,8 @@ export type InboxItem = {
 
 export type NewInboxItem = Omit<InboxItem, "id" | "created_at" | "occurred_at"> & { occurred_at?: string };
 
+export type Feedback = { id: string; user_id: string | null; user_name: string | null; user_email: string | null; message: string; page: string | null; created_at: string };
+
 export interface Store {
   createUser(u: { email: string; name: string; password_hash: string; timezone: string }): Promise<User>;
   getUserByEmail(email: string): Promise<User | null>;
@@ -87,6 +89,14 @@ export interface Store {
   deleteChannelToken(userId: string, channel: string): Promise<void>;
   getSetting(userId: string, key: string): Promise<string | null>;
   setSetting(userId: string, key: string, value: string): Promise<void>;
+  listSettingsByKey(key: string): Promise<{ user_id: string; value: string }[]>;
+  deleteSetting(userId: string, key: string): Promise<void>;
+  setPassword(userId: string, passwordHash: string): Promise<void>;
+  createPasswordReset(userId: string, tokenHash: string, expiresAt: Date): Promise<void>;
+  /** Marks the reset used and returns its user, or null if unknown, used or expired. */
+  usePasswordReset(tokenHash: string): Promise<string | null>;
+  addFeedback(f: { user_id: string; message: string; page: string | null }): Promise<void>;
+  listFeedback(limit: number): Promise<Feedback[]>;
   /** Returns false when an item with the same external_id already exists. */
   addInboxItem(item: NewInboxItem): Promise<boolean>;
   listInboxItems(userId: string, channel: string, from: Date, to: Date, limit: number): Promise<InboxItem[]>;
@@ -229,6 +239,34 @@ class PgStore implements Store {
       insert into user_settings (user_id, key, value) values (${userId}, ${key}, ${value})
       on conflict (user_id, key) do update set value = excluded.value, updated_at = now()`;
   }
+  async listSettingsByKey(key: string) {
+    return [...(await this.sql<{ user_id: string; value: string }[]>`select user_id, value from user_settings where key = ${key}`)];
+  }
+  async deleteSetting(userId: string, key: string) {
+    await this.sql`delete from user_settings where user_id = ${userId} and key = ${key}`;
+  }
+  async setPassword(userId: string, passwordHash: string) {
+    await this.sql`update users set password_hash = ${passwordHash} where id = ${userId}`;
+  }
+  async createPasswordReset(userId: string, tokenHash: string, expiresAt: Date) {
+    await this.sql`insert into password_resets (token_hash, user_id, expires_at) values (${tokenHash}, ${userId}, ${expiresAt})`;
+  }
+  async usePasswordReset(tokenHash: string) {
+    const [row] = await this.sql<{ user_id: string }[]>`
+      update password_resets set used_at = now()
+      where token_hash = ${tokenHash} and used_at is null and expires_at > now()
+      returning user_id`;
+    return row?.user_id ?? null;
+  }
+  async addFeedback(f: { user_id: string; message: string; page: string | null }) {
+    await this.sql`insert into feedback (user_id, message, page) values (${f.user_id}, ${f.message}, ${f.page})`;
+  }
+  async listFeedback(limit: number) {
+    const rows = await this.sql<Feedback[]>`
+      select f.id, f.user_id, u.name as user_name, u.email as user_email, f.message, f.page, f.created_at
+      from feedback f left join users u on u.id = f.user_id order by f.created_at desc limit ${limit}`;
+    return rows.map((r) => ({ ...r, created_at: new Date(r.created_at).toISOString() }));
+  }
   async deleteChannelToken(userId: string, channel: string) {
     await this.sql`delete from channel_tokens where user_id = ${userId} and channel = ${channel}`;
   }
@@ -265,6 +303,8 @@ type FileData = {
   channel_tokens?: { user_id: string; channel: string; token: string }[];
   inbox_items?: InboxItem[];
   settings?: { user_id: string; key: string; value: string }[];
+  password_resets?: { token_hash: string; user_id: string; expires_at: string; used_at: string | null }[];
+  feedback?: { id: string; user_id: string; message: string; page: string | null; created_at: string }[];
 };
 
 class FileStore implements Store {
@@ -405,6 +445,49 @@ class FileStore implements Store {
       d.settings = (d.settings ?? []).filter((x) => !(x.user_id === userId && x.key === key));
       d.settings.push({ user_id: userId, key, value });
     });
+  }
+  async listSettingsByKey(key: string) {
+    return ((await this.read()).settings ?? []).filter((x) => x.key === key).map(({ user_id, value }) => ({ user_id, value }));
+  }
+  deleteSetting(userId: string, key: string) {
+    return this.tx((d) => {
+      d.settings = (d.settings ?? []).filter((x) => !(x.user_id === userId && x.key === key));
+    });
+  }
+  setPassword(userId: string, passwordHash: string) {
+    return this.tx((d) => {
+      const u = d.users.find((x) => x.id === userId);
+      if (u) u.password_hash = passwordHash;
+    });
+  }
+  createPasswordReset(userId: string, tokenHash: string, expiresAt: Date) {
+    return this.tx((d) => {
+      (d.password_resets ??= []).push({ token_hash: tokenHash, user_id: userId, expires_at: expiresAt.toISOString(), used_at: null });
+    });
+  }
+  usePasswordReset(tokenHash: string) {
+    return this.tx((d) => {
+      const r = (d.password_resets ?? []).find((x) => x.token_hash === tokenHash && !x.used_at && x.expires_at > now());
+      if (!r) return null;
+      r.used_at = now();
+      return r.user_id;
+    });
+  }
+  addFeedback(f: { user_id: string; message: string; page: string | null }) {
+    return this.tx((d) => {
+      (d.feedback ??= []).push({ id: randomUUID(), ...f, created_at: now() });
+    });
+  }
+  async listFeedback(limit: number) {
+    const d = await this.read();
+    return (d.feedback ?? [])
+      .slice()
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .slice(0, limit)
+      .map((f) => {
+        const u = d.users.find((x) => x.id === f.user_id);
+        return { ...f, user_name: u?.name ?? null, user_email: u?.email ?? null };
+      });
   }
   deleteChannelToken(userId: string, channel: string) {
     return this.tx((d) => {

@@ -1,9 +1,10 @@
-import { connectDemo, disconnect, removeTelegramBot, saveBotTexts, saveTelegramBot, setupForms, setupTelegram } from "@/app/actions";
+import { alertsOff, alertsSummary, alertsTest, connectDemo, disconnect, removeTelegramBot, saveBotTexts, saveTelegramBot, setupForms, setupTelegram } from "@/app/actions";
 import { CopyBox } from "@/components/CopyBox";
 import { ServiceIcon } from "@/components/ui";
 import { requirePlanUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { appUrl, googleConfigured } from "@/lib/google";
+import { alertCode, alertStatus } from "@/lib/alerts";
 import { botTexts, botUsername, telegramConfigured, telegramStatus } from "@/lib/telegram";
 import { formatInTz } from "@/lib/time";
 
@@ -38,6 +39,10 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
   const [tgBot, tgLink] = tgOn && !tgConnected ? await Promise.all([botUsername(), db().getChannelToken(user.id, "telegram_link")]) : [null, null];
   const tgDeepLink = tgBot && tgLink ? `https://t.me/${tgBot}?start=${tgLink}` : null;
   const texts = tgStatus.ownBot ? await botTexts(user.id) : null;
+  const alerts = await alertStatus(user.id);
+  const platformBot = tgOn ? await botUsername() : null;
+  const aCode = !alerts.on && (tgStatus.ownBot || platformBot) ? await alertCode(user.id) : null;
+  const alertBot = tgStatus.ownBot ?? platformBot;
   const tgAppLink = tgBot && tgLink ? `tg://resolve?domain=${tgBot}&start=${tgLink}` : null;
   const recentTg = tgConnected
     ? (await db().listInboxItems(user.id, "telegram", new Date(Date.now() - 7 * 864e5), new Date(Date.now() + 864e5), 30))
@@ -279,6 +284,60 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
                 </ul>
               )}
             </div>
+          )}
+        </div>
+
+        <div id="alerts" className="mt-4 rounded-[28px] bg-white p-6 shadow-soft">
+          <div className="flex flex-wrap items-center gap-4">
+            <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#fff4e0] text-[22px]">🔔</span>
+            <div className="min-w-0 flex-1">
+              <p className="font-medium">Alerts in Telegram</p>
+              <p className="text-sm text-muted">
+                {alerts.on
+                  ? "On. Every new lead and message is sent to your Telegram."
+                  : "Get every new lead in your Telegram the moment it arrives, plus a morning summary."}
+              </p>
+            </div>
+            {alerts.on && (
+              <div className="flex gap-2">
+                <form action={alertsTest}>
+                  <button className="rounded-full border border-line px-4 py-2 text-sm hover:bg-paper">Send test</button>
+                </form>
+                <form action={alertsOff}>
+                  <button className="rounded-full border border-line px-4 py-2 text-sm hover:bg-paper">Turn off</button>
+                </form>
+              </div>
+            )}
+          </div>
+          {sp.alerts === "test_ok" && <p className="mt-3 text-[13px] text-emerald-700">Test sent. Check your Telegram.</p>}
+          {sp.alerts === "test_failed" && <p className="mt-3 text-[13px] text-red-700">Couldn&apos;t send. Turn alerts off and on again.</p>}
+          {alerts.on ? (
+            <form action={alertsSummary} className="mt-4 flex flex-wrap items-center gap-3 border-t border-line pt-4 text-[13.5px]">
+              <label className="flex items-center gap-2">
+                <input type="checkbox" name="summary" defaultChecked={alerts.summary} className="h-4 w-4" />
+                Morning summary at 8:00 (yesterday&apos;s leads and who is waiting for a reply)
+              </label>
+              <button className="rounded-full bg-ink px-4 py-1.5 text-[13px] font-medium text-white hover:bg-ink/85">Save</button>
+              {sp.alerts === "saved" && <span className="text-emerald-700">Saved.</span>}
+            </form>
+          ) : aCode && alertBot ? (
+            <div className="mt-4 border-t border-line pt-4 text-[13.5px]">
+              <p>
+                Open <b>@{alertBot}</b> from <b>your own</b> Telegram account and press <b>Start</b>:
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <a href={`tg://resolve?domain=${alertBot}&start=${aCode}`} className="rounded-full bg-[#229ed9] px-4 py-2 text-[13px] font-medium text-white hover:opacity-90">
+                  Open in Telegram app
+                </a>
+                <a href={`https://t.me/${alertBot}?start=${aCode}`} target="_blank" rel="noreferrer" className="rounded-full border border-line px-4 py-2 text-[13px] hover:bg-paper">
+                  Open t.me link
+                </a>
+              </div>
+              <p className="mt-3 text-[12.5px] text-muted">If neither opens: find @{alertBot} in Telegram and send it this message, then refresh this page.</p>
+              <CopyBox label="" text={`/start ${aCode}`} />
+            </div>
+          ) : (
+            <p className="mt-4 border-t border-line pt-4 text-[13px] text-muted">Connect a Telegram bot above first, then turn on alerts here.</p>
           )}
         </div>
 

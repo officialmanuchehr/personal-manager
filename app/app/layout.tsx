@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { logout } from "@/app/actions";
+import { FeedbackButton } from "@/components/FeedbackButton";
 import { Shell } from "@/components/Shell";
 import { Logo, ServiceIcon } from "@/components/ui";
 import { isAdmin } from "@/lib/admin";
@@ -60,6 +61,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <span className="flex-1">WhatsApp</span>
         </Link>
         <div className="my-1.5 border-t border-line" />
+        <FeedbackButton />
         {isAdmin(user) && (
           <a href="/admin" className="flex items-center gap-3 rounded-xl px-3 py-2 text-[13.5px] hover:bg-white">
             <ServiceIcon name="ads" size={26} />
