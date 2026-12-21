@@ -11,6 +11,11 @@ import { isValidTz } from "@/lib/time";
 
 export type FormState = { error?: string; email?: string; name?: string } | undefined;
 
+async function T() {
+  const { translator } = await import("@/lib/i18n");
+  return translator();
+}
+
 const emailOk = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 
 export async function signup(_: FormState, form: FormData): Promise<FormState> {
@@ -18,16 +23,19 @@ export async function signup(_: FormState, form: FormData): Promise<FormState> {
   const email = String(form.get("email") ?? "").trim().toLowerCase();
   const password = String(form.get("password") ?? "");
   const tzRaw = String(form.get("timezone") ?? "UTC");
-  if (!name) return { error: "Please enter your name.", email, name };
-  if (!emailOk(email)) return { error: "Please enter a valid email.", email, name };
-  if (password.length < 8) return { error: "Password must be at least 8 characters.", email, name };
-  if (await db().getUserByEmail(email)) return { error: "An account with this email already exists. Log in instead.", email, name };
+  const t = await T();
+  if (!name) return { error: t("Введите имя.", "Please enter your name."), email, name };
+  if (!emailOk(email)) return { error: t("Введите правильный email.", "Please enter a valid email."), email, name };
+  if (password.length < 8) return { error: t("Пароль должен быть не короче 8 символов.", "Password must be at least 8 characters."), email, name };
+  if (await db().getUserByEmail(email))
+    return { error: t("Аккаунт с этим email уже есть. Войдите.", "An account with this email already exists. Log in instead."), email, name };
   const user = await db().createUser({
     name,
     email,
     password_hash: await bcrypt.hash(password, 10),
     timezone: isValidTz(tzRaw) ? tzRaw : "UTC",
   });
+  await db().setSetting(user.id, "lang", t.lang);
   await startSession(user.id);
   redirect("/plans");
 }
@@ -37,7 +45,7 @@ export async function login(_: FormState, form: FormData): Promise<FormState> {
   const password = String(form.get("password") ?? "");
   const user = await db().getUserByEmail(email);
   if (!user || !(await bcrypt.compare(password, user.password_hash))) {
-    return { error: "Wrong email or password.", email };
+    return { error: (await T())("Неверный email или пароль.", "Wrong email or password."), email };
   }
   await startSession(user.id);
   redirect(user.plan ? "/app" : "/plans");
@@ -200,7 +208,7 @@ export type ResetState = { error?: string; sent?: boolean } | undefined;
 /** Forgot password: sends the link to the user's Telegram if they turned alerts on. Same answer either way. */
 export async function forgotPassword(_: ResetState, form: FormData): Promise<ResetState> {
   const email = String(form.get("email") ?? "").trim().toLowerCase();
-  if (!emailOk(email)) return { error: "Enter the email you signed up with." };
+  if (!emailOk(email)) return { error: (await T())("Введите email, с которым вы регистрировались.", "Enter the email you signed up with.") };
   const user = await db().getUserByEmail(email);
   if (user) {
     const { notifyOwner } = await import("@/lib/alerts");
@@ -214,9 +222,10 @@ export async function resetPassword(_: ResetState, form: FormData): Promise<Rese
   const { createHash } = await import("node:crypto");
   const token = String(form.get("token") ?? "");
   const password = String(form.get("password") ?? "");
-  if (password.length < 8) return { error: "Password must be at least 8 characters." };
+  const t = await T();
+  if (password.length < 8) return { error: t("Пароль должен быть не короче 8 символов.", "Password must be at least 8 characters.") };
   const userId = await db().usePasswordReset(createHash("sha256").update(token).digest("hex"));
-  if (!userId) return { error: "This link has expired or was already used. Ask for a new one." };
+  if (!userId) return { error: t("Ссылка устарела или уже использована. Запросите новую.", "This link has expired or was already used. Ask for a new one.") };
   await db().setPassword(userId, await bcrypt.hash(password, 10));
   await startSession(userId);
   redirect("/app");
@@ -228,7 +237,7 @@ export async function sendFeedback(_: { ok?: boolean; error?: string } | undefin
   const user = await requireUser();
   const message = String(form.get("message") ?? "").trim().slice(0, 4000);
   const page = String(form.get("page") ?? "").slice(0, 200) || null;
-  if (message.length < 3) return { error: "Write a few words first." };
+  if (message.length < 3) return { error: (await T())("Напишите хотя бы пару слов.", "Write a few words first.") };
   await db().addFeedback({ user_id: user.id, message, page });
   const { notifyOwner } = await import("@/lib/alerts");
   const admins = (process.env.ADMIN_EMAILS ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
@@ -237,4 +246,12 @@ export async function sendFeedback(_: { ok?: boolean; error?: string } | undefin
     if (admin) await notifyOwner(admin.id, `📝 Отзыв от ${user.name} (${user.email})${page ? ` · ${page}` : ""}:\n\n${message}`);
   }
   return { ok: true };
+}
+
+export async function setLang(lang: "ru" | "en") {
+  const { cookies } = await import("next/headers");
+  const value = lang === "en" ? "en" : "ru";
+  (await cookies()).set("lang", value, { path: "/", maxAge: 60 * 60 * 24 * 365, sameSite: "lax" });
+  const user = await currentUser();
+  if (user) await db().setSetting(user.id, "lang", value);
 }

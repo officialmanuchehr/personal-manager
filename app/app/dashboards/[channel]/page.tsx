@@ -5,13 +5,16 @@ import { requirePlanUser } from "@/lib/auth";
 import { db, type InboxItem } from "@/lib/db";
 import { telegramConnected } from "@/lib/telegram";
 import { formatInTz, startOfDayInTz, todayInTz } from "@/lib/time";
+import { dateLocale, translator } from "@/lib/i18n";
+
+type T = (ru: string, en: string) => string;
 
 export const dynamic = "force-dynamic";
 
 const CHANNELS = {
-  form: { title: "Website forms", icon: "web", unit: "leads", color: "#2f7d32" },
-  telegram: { title: "Telegram", icon: "telegram", unit: "messages", color: "#229ed9" },
-  whatsapp: { title: "WhatsApp", icon: "whatsapp", unit: "messages", color: "#1fa855" },
+  form: { title: ["Формы сайта", "Website forms"], icon: "web", unit: ["заявок", "leads"], color: "#2f7d32" },
+  telegram: { title: ["Telegram", "Telegram"], icon: "telegram", unit: ["сообщений", "messages"], color: "#229ed9" },
+  whatsapp: { title: ["WhatsApp", "WhatsApp"], icon: "whatsapp", unit: ["сообщений", "messages"], color: "#1fa855" },
 } as const;
 type ChannelId = keyof typeof CHANNELS;
 
@@ -27,22 +30,22 @@ function Stat({ label, value, note }: { label: string; value: string | number; n
   return (
     <div className="rounded-3xl border border-line bg-white/70 p-5">
       <p className="text-[12px] text-muted">{label}</p>
-      <p className="mt-2 font-serif text-4xl tabular-nums">{value}</p>
+      <p className="mt-2 font-serif text-4xl tabular-nums lining-nums">{value}</p>
       {note && <p className="mt-1 text-[12px] text-muted">{note}</p>}
     </div>
   );
 }
 
 /** 14-day bar chart: one series, so no legend; hover shows the exact count. */
-function DailyBars({ days, color, unit }: { days: { ymd: string; n: number }[]; color: string; unit: string }) {
+function DailyBars({ days, color, unit, t, locale }: { days: { ymd: string; n: number }[]; color: string; unit: string; t: T; locale: string }) {
   const max = Math.max(1, ...days.map((d) => d.n));
   const peak = days.reduce((a, b) => (b.n > a.n ? b : a), days[0]);
-  const label = (ymd: string) => new Date(ymd + "T12:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+  const label = (ymd: string) => new Date(ymd + "T12:00:00Z").toLocaleDateString(locale, { day: "numeric", month: "short", timeZone: "UTC" });
   return (
     <div className="rounded-3xl border border-line bg-white/70 p-5">
       <div className="flex items-baseline justify-between">
-        <h2 className="text-[15px] font-medium">Last 14 days</h2>
-        <span className="text-[12px] text-muted">{unit} per day</span>
+        <h2 className="text-[15px] font-medium">{t("Последние 14 дней", "Last 14 days")}</h2>
+        <span className="text-[12px] text-muted">{t(`${unit} в день`, `${unit} per day`)}</span>
       </div>
       <div className="mt-5 flex h-40 items-end gap-[2px] border-b border-line">
         {days.map((d) => (
@@ -72,7 +75,8 @@ function DailyBars({ days, color, unit }: { days: { ymd: string; n: number }[]; 
 
 type Fields = Record<string, string>;
 
-function FormTable({ items, tz }: { items: InboxItem[]; tz: string }) {
+function FormTable({ items, tz, t }: { items: InboxItem[]; tz: string; t: T }) {
+  const loc = t("ru-RU", "en-GB");
   return (
     <ul className="divide-y divide-line">
       {items.map((i) => {
@@ -83,10 +87,10 @@ function FormTable({ items, tz }: { items: InboxItem[]; tz: string }) {
           <li key={i.id}>
             <details className="group">
               <summary className="grid cursor-pointer list-none grid-cols-[1fr_auto] items-baseline gap-x-4 gap-y-0.5 px-5 py-3 hover:bg-white sm:grid-cols-[180px_220px_1fr_auto]">
-                <span className="truncate font-medium">{i.sender_name ?? "Someone"}</span>
-                <span className="order-last truncate text-[12.5px] text-muted sm:order-none">{[d.email, d.phone].filter(Boolean).join(" · ") || "No contact"}</span>
+                <span className="truncate font-medium">{i.sender_name ?? t("Без имени", "Someone")}</span>
+                <span className="order-last truncate text-[12.5px] text-muted sm:order-none">{[d.email, d.phone].filter(Boolean).join(" · ") || t("Нет контакта", "No contact")}</span>
                 <span className="hidden truncate text-muted sm:block">{msg}</span>
-                <span className="text-right text-[12px] text-muted">{formatInTz(new Date(i.occurred_at), tz)}</span>
+                <span className="text-right text-[12px] text-muted">{formatInTz(new Date(i.occurred_at), tz, loc)}</span>
               </summary>
               <div className="bg-paper/60 px-5 py-4 text-[13px]">
                 <p className="mb-2 text-[12px] text-muted">
@@ -128,7 +132,8 @@ function groupChats(items: InboxItem[]): Chat[] {
   return [...map.values()];
 }
 
-function ChatTable({ chats, tz }: { chats: Chat[]; tz: string }) {
+function ChatTable({ chats, tz, t }: { chats: Chat[]; tz: string; t: T }) {
+  const loc = t("ru-RU", "en-GB");
   return (
     <ul className="divide-y divide-line">
       {chats.map((c) => (
@@ -142,12 +147,12 @@ function ChatTable({ chats, tz }: { chats: Chat[]; tz: string }) {
               <span className="hidden truncate text-muted sm:block">{c.last.body}</span>
               <span className="hidden sm:block">
                 {c.waiting ? (
-                  <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11.5px] text-amber-800">Waiting for reply</span>
+                  <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11.5px] text-amber-800">{t("Ждёт ответа", "Waiting for reply")}</span>
                 ) : (
-                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11.5px] text-emerald-700">Answered</span>
+                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11.5px] text-emerald-700">{t("Отвечено", "Answered")}</span>
                 )}
               </span>
-              <span className="text-right text-[12px] text-muted">{formatInTz(new Date(c.last.occurred_at), tz)}</span>
+              <span className="text-right text-[12px] text-muted">{formatInTz(new Date(c.last.occurred_at), tz, loc)}</span>
             </summary>
             <div className="space-y-2 bg-paper/60 px-5 py-4 text-[13px]">
               {c.messages.map((m) => {
@@ -156,7 +161,7 @@ function ChatTable({ chats, tz }: { chats: Chat[]; tz: string }) {
                   <div key={m.id} className={`flex ${out ? "justify-end" : ""}`}>
                     <div className={`max-w-[75%] rounded-2xl px-3.5 py-2 ${out ? "bg-ink text-white" : "bg-white"}`}>
                       <p className="whitespace-pre-wrap break-words">{m.body}</p>
-                      <p className={`mt-0.5 text-[11px] ${out ? "text-white/60" : "text-muted"}`}>{formatInTz(new Date(m.occurred_at), tz)}</p>
+                      <p className={`mt-0.5 text-[11px] ${out ? "text-white/60" : "text-muted"}`}>{formatInTz(new Date(m.occurred_at), tz, loc)}</p>
                     </div>
                   </div>
                 );
@@ -174,6 +179,9 @@ export default async function DashboardPage({ params }: { params: Promise<{ chan
   if (!(channel in CHANNELS)) notFound();
   const ch = CHANNELS[channel as ChannelId];
   const user = await requirePlanUser();
+  const t = await translator();
+  const title = t(ch.title[0], ch.title[1]);
+  const unit = t(ch.unit[0], ch.unit[1]);
   const tz = user.timezone;
   const today = todayInTz(tz);
   const from = startOfDayInTz(ymdShift(today, -29), tz);
@@ -197,20 +205,20 @@ export default async function DashboardPage({ params }: { params: Promise<{ chan
   const stats =
     channel === "form"
       ? [
-          { label: "Leads today", value: todayN },
-          { label: "Last 7 days", value: weekN },
-          { label: "Last 30 days", value: incoming.length },
+          { label: t("Заявок сегодня", "Leads today"), value: todayN },
+          { label: t("За 7 дней", "Last 7 days"), value: weekN },
+          { label: t("За 30 дней", "Last 30 days"), value: incoming.length },
           {
-            label: "With phone or email",
+            label: t("С телефоном или email", "With phone or email"),
             value: incoming.length ? `${Math.round((incoming.filter((i) => i.sender_contact).length / incoming.length) * 100)}%` : "—",
-            note: "of the last 30 days",
+            note: t("за последние 30 дней", "of the last 30 days"),
           },
         ]
       : [
-          { label: "Messages today", value: todayN },
-          { label: "Last 7 days", value: weekN },
-          { label: "Active chats", value: chats.length, note: "last 30 days" },
-          { label: "Waiting for reply", value: chats.filter((c) => c.waiting).length, note: "client wrote last" },
+          { label: t("Сообщений сегодня", "Messages today"), value: todayN },
+          { label: t("За 7 дней", "Last 7 days"), value: weekN },
+          { label: t("Активных чатов", "Active chats"), value: chats.length, note: t("за 30 дней", "last 30 days") },
+          { label: t("Ждут ответа", "Waiting for reply"), value: chats.filter((c) => c.waiting).length, note: t("клиент написал последним", "client wrote last") },
         ];
 
   return (
@@ -223,7 +231,7 @@ export default async function DashboardPage({ params }: { params: Promise<{ chan
               href={`/app/dashboards/${id}`}
               className={`rounded-full px-4 py-1.5 ${id === channel ? "bg-ink text-white" : "border border-line bg-white/60 hover:bg-white"}`}
             >
-              {CHANNELS[id].title}
+              {t(CHANNELS[id].title[0], CHANNELS[id].title[1])}
             </Link>
           ))}
         </nav>
@@ -231,8 +239,8 @@ export default async function DashboardPage({ params }: { params: Promise<{ chan
         <header className="mt-6 flex items-center gap-4">
           <ServiceIcon name={ch.icon} size={48} />
           <div>
-            <h1 className="font-serif text-4xl sm:text-5xl">{ch.title}</h1>
-            <p className="text-[13px] text-muted">Times in {tz}.</p>
+            <h1 className="font-serif text-4xl sm:text-5xl">{title}</h1>
+            <p className="text-[13px] text-muted">{t(`Время: ${tz}.`, `Times in ${tz}.`)}</p>
           </div>
         </header>
 
@@ -240,15 +248,17 @@ export default async function DashboardPage({ params }: { params: Promise<{ chan
           <div className="mt-8 rounded-[28px] bg-white p-8 text-center shadow-soft">
             {channel === "whatsapp" ? (
               <>
-                <p className="font-medium">WhatsApp is coming soon</p>
-                <p className="mt-1 text-sm text-muted">Once it&apos;s connected, your WhatsApp Business chats will show up here.</p>
+                <p className="font-medium">{t("WhatsApp скоро появится", "WhatsApp is coming soon")}</p>
+                <p className="mt-1 text-sm text-muted">
+                  {t("Когда подключим, здесь появятся ваши чаты WhatsApp Business.", "Once it's connected, your WhatsApp Business chats will show up here.")}
+                </p>
               </>
             ) : (
               <>
-                <p className="font-medium">{ch.title} isn&apos;t connected yet</p>
-                <p className="mt-1 text-sm text-muted">Connect it and your {ch.unit} will show up here.</p>
+                <p className="font-medium">{t(`${title} ещё не подключены`, `${title} isn't connected yet`)}</p>
+                <p className="mt-1 text-sm text-muted">{t("Подключите, и данные появятся здесь.", `Connect it and your ${unit} will show up here.`)}</p>
                 <Link href="/app/connections" className="mt-4 inline-block rounded-full bg-ink px-5 py-2.5 text-sm font-medium text-white hover:bg-ink/85">
-                  Open Connections
+                  {t("Открыть подключения", "Open Connections")}
                 </Link>
               </>
             )}
@@ -261,19 +271,19 @@ export default async function DashboardPage({ params }: { params: Promise<{ chan
               ))}
             </section>
             <section className="mt-3">
-              <DailyBars days={days} color={ch.color} unit={ch.unit} />
+              <DailyBars days={days} color={ch.color} unit={unit} t={t} locale={dateLocale(t.lang)} />
             </section>
             <section className="mt-3 overflow-hidden rounded-3xl border border-line bg-white/70">
               <div className="flex items-baseline justify-between px-5 pt-5 pb-3">
-                <h2 className="text-[15px] font-medium">{channel === "form" ? "All leads" : "Chats"}</h2>
-                <span className="text-[12px] text-muted">last 30 days · click a row for details</span>
+                <h2 className="text-[15px] font-medium">{channel === "form" ? t("Все заявки", "All leads") : t("Чаты", "Chats")}</h2>
+                <span className="text-[12px] text-muted">{t("за 30 дней · нажмите на строку, чтобы открыть", "last 30 days · click a row for details")}</span>
               </div>
               {items.length === 0 ? (
-                <p className="px-5 pb-6 text-[13px] text-muted">Nothing yet.</p>
+                <p className="px-5 pb-6 text-[13px] text-muted">{t("Пока пусто.", "Nothing yet.")}</p>
               ) : channel === "form" ? (
-                <FormTable items={items} tz={tz} />
+                <FormTable items={items} tz={tz} t={t} />
               ) : (
-                <ChatTable chats={chats} tz={tz} />
+                <ChatTable chats={chats} tz={tz} t={t} />
               )}
             </section>
           </>

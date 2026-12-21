@@ -133,7 +133,7 @@ export async function morningSummary(userId: string, tz: string): Promise<string
     for (const f of forms.slice(0, 5)) lines.push(`• ${f.sender_name ?? "Без имени"}${f.sender_contact ? ` — ${f.sender_contact}` : ""}`);
   }
   lines.push("", waiting.length ? `⏳ Ждут вашего ответа: ${waiting.length}` : "✅ Все клиенты получили ответ.");
-  for (const w of waiting.slice(0, 5)) lines.push(`• ${w.subject ?? "Клиент"}: ${cut(w.body, 60)} (${formatInTz(new Date(w.occurred_at), tz)})`);
+  for (const w of waiting.slice(0, 5)) lines.push(`• ${w.subject ?? "Клиент"}: ${cut(w.body, 60)} (${formatInTz(new Date(w.occurred_at), tz, "ru-RU")})`);
   return lines.join("\n");
 }
 

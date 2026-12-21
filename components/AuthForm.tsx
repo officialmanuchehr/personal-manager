@@ -3,15 +3,19 @@
 import Link from "next/link";
 import { useActionState, useEffect, useState } from "react";
 import type { FormState } from "@/app/actions";
+import { type Lang, pick } from "@/lib/lang";
 
 export function AuthForm({
   mode,
   action,
+  lang,
 }: {
+  lang: Lang;
   mode: "login" | "signup";
   action: (s: FormState, f: FormData) => Promise<FormState>;
 }) {
   const [state, formAction, pending] = useActionState(action, undefined);
+  const t = (ru: string, en: string) => pick(lang, ru, en);
   const [tz, setTz] = useState("UTC");
   useEffect(() => setTz(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"), []);
 
@@ -22,7 +26,7 @@ export function AuthForm({
     <form action={formAction} className="space-y-3">
       {mode === "signup" && (
         <>
-          <input name="name" defaultValue={state?.name} placeholder="Your name" autoComplete="name" required className={input} />
+          <input name="name" defaultValue={state?.name} placeholder={t("Ваше имя", "Your name")} autoComplete="name" required className={input} />
           <input type="hidden" name="timezone" value={tz} />
         </>
       )}
@@ -30,7 +34,7 @@ export function AuthForm({
       <input
         name="password"
         type="password"
-        placeholder={mode === "signup" ? "Password (8+ characters)" : "Password"}
+        placeholder={mode === "signup" ? t("Пароль (от 8 символов)", "Password (8+ characters)") : t("Пароль", "Password")}
         autoComplete={mode === "signup" ? "new-password" : "current-password"}
         required
         minLength={mode === "signup" ? 8 : undefined}
@@ -38,7 +42,7 @@ export function AuthForm({
       />
       {mode === "login" && (
         <p className="text-right text-[13px]">
-          <Link href="/forgot" className="text-muted underline underline-offset-4 hover:text-ink">Forgot password?</Link>
+          <Link href="/forgot" className="text-muted underline underline-offset-4 hover:text-ink">{t("Забыли пароль?", "Forgot password?")}</Link>
         </p>
       )}
       {state?.error && <p className="rounded-xl bg-red-50 px-4 py-2.5 text-sm text-red-700">{state.error}</p>}
@@ -46,16 +50,18 @@ export function AuthForm({
         disabled={pending}
         className="w-full rounded-full bg-ink px-5 py-3 text-[15px] font-medium text-white transition hover:bg-ink/85 disabled:opacity-60"
       >
-        {pending ? "One moment..." : mode === "signup" ? "Create account" : "Log in"}
+        {pending ? t("Секунду...", "One moment...") : mode === "signup" ? t("Создать аккаунт", "Create account") : t("Войти", "Log in")}
       </button>
       <p className="pt-2 text-center text-sm text-muted">
         {mode === "signup" ? (
           <>
-            Already have an account? <Link href="/login" className="text-ink underline underline-offset-4">Log in</Link>
+            {t("Уже есть аккаунт?", "Already have an account?")}{" "}
+            <Link href="/login" className="text-ink underline underline-offset-4">{t("Войти", "Log in")}</Link>
           </>
         ) : (
           <>
-            New here? <Link href="/signup" className="text-ink underline underline-offset-4">Create an account</Link>
+            {t("Впервые здесь?", "New here?")}{" "}
+            <Link href="/signup" className="text-ink underline underline-offset-4">{t("Создать аккаунт", "Create an account")}</Link>
           </>
         )}
       </p>

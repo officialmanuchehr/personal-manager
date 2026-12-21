@@ -8,7 +8,7 @@
   --color-line: #e3e1db;
   --color-accent: #e8603c;
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
-  --font-serif: var(--font-serif), ui-serif, Georgia, serif;
+  --font-serif: var(--font-instrument), var(--font-cyr), ui-serif, Georgia, serif;
   --shadow-soft: 0 1px 2px rgb(0 0 0 / 0.04), 0 12px 32px -12px rgb(0 0 0 / 0.12);
   --shadow-float: 0 2px 6px rgb(0 0 0 / 0.04), 0 24px 60px -20px rgb(0 0 0 / 0.22);
 }

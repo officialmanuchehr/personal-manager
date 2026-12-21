@@ -270,17 +270,26 @@ const ALERTS_ON =
 
 // ---------- Own bot auto-replies ----------
 
-export const DEFAULT_GREETING =
-  "Hello! 👋 Thanks for writing to us. How can we help? Tell us what you need, and please leave your name and phone number.";
-export const DEFAULT_THANKS = "Thank you! We've passed your request to our manager. They will get in touch with you soon.";
+const DEFAULTS = {
+  ru: {
+    greeting: "Здравствуйте! 👋 Спасибо, что написали нам. Чем можем помочь? Напишите, что вам нужно, и оставьте, пожалуйста, имя и номер телефона.",
+    thanks: "Спасибо! Мы передали вашу заявку менеджеру. Он скоро свяжется с вами.",
+  },
+  en: {
+    greeting: "Hello! 👋 Thanks for writing to us. How can we help? Tell us what you need, and please leave your name and phone number.",
+    thanks: "Thank you! We've passed your request to our manager. They will get in touch with you soon.",
+  },
+};
 
 export async function botTexts(userId: string) {
-  const [greeting, thanks, on] = await Promise.all([
+  const [greeting, thanks, on, lang] = await Promise.all([
     db().getSetting(userId, "tg_greeting"),
     db().getSetting(userId, "tg_thanks"),
     db().getSetting(userId, "tg_autoreply"),
+    db().getSetting(userId, "lang"),
   ]);
-  return { greeting: greeting ?? DEFAULT_GREETING, thanks: thanks ?? DEFAULT_THANKS, enabled: on !== "off" };
+  const d = DEFAULTS[lang === "en" ? "en" : "ru"];
+  return { greeting: greeting ?? d.greeting, thanks: thanks ?? d.thanks, enabled: on !== "off" };
 }
 
 /** Thanks a client once per conversation: only when they haven't written in the last 12 hours. */

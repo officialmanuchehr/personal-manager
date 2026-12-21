@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useRef, useState } from "react";
+import { type Lang, pick } from "@/lib/lang";
 import { ServiceIcon, Spark } from "./ui";
 
 type Msg = { id: string; role: "user" | "assistant"; content: string; error?: boolean };
@@ -18,20 +19,19 @@ type SpeechRec = {
   stop(): void;
 };
 
-const SUGGESTIONS = [
-  "How many emails did I get today?",
-  "How many calls are booked today?",
-  "Summarise my unread emails",
-  "Any new leads from my website today?",
-];
+const SUGGESTIONS: Record<Lang, string[]> = {
+  ru: ["Сколько заявок с сайта сегодня?", "Кто ждёт моего ответа в Telegram?", "Сделай сводку за неделю", "Сколько писем пришло сегодня?"],
+  en: ["Any new leads from my website today?", "Who is waiting for my reply on Telegram?", "Summarise this week", "How many emails did I get today?"],
+};
 
 const LANGS = [
   { code: "en-US", label: "EN" },
   { code: "ru-RU", label: "RU" },
 ];
 
-function greeting(tz: string) {
+function greeting(tz: string, ui: Lang) {
   const h = Number(new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", hourCycle: "h23" }).format(new Date()));
+  if (ui === "ru") return h < 5 ? "Доброй ночи" : h < 12 ? "Доброе утро" : h < 18 ? "Добрый день" : "Добрый вечер";
   return h < 5 ? "Good evening" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
 }
 
@@ -78,7 +78,9 @@ export function Chat({
   firstName,
   timezone,
   connected,
+  ui,
 }: {
+  ui: Lang;
   conversationId: string | null;
   initial: Msg[];
   firstName: string;
@@ -94,7 +96,8 @@ export function Chat({
   const [voiceOk, setVoiceOk] = useState(false);
   const [lang, setLang] = useState("en-US");
   const [speak, setSpeak] = useState(false);
-  const [hello, setHello] = useState("Hello");
+  const [hello, setHello] = useState(pick(ui, "Здравствуйте", "Hello"));
+  const tr = (ru: string, en: string) => pick(ui, ru, en);
   const recRef = useRef<SpeechRec | null>(null);
   const heardRef = useRef("");
   const sendRef = useRef<(t: string, fromVoice?: boolean) => void>(() => {});
@@ -102,14 +105,14 @@ export function Chat({
   const taRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    setHello(greeting(timezone));
+    setHello(greeting(timezone, ui));
     const w = window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown };
     setVoiceOk(Boolean(w.SpeechRecognition || w.webkitSpeechRecognition));
     const saved = localStorage.getItem("voice-lang");
     if (saved) setLang(saved);
-    else if (navigator.language.startsWith("ru")) setLang("ru-RU");
+    else if (ui === "ru" || navigator.language.startsWith("ru")) setLang("ru-RU");
     setSpeak(localStorage.getItem("speak-replies") === "1");
-  }, [timezone]);
+  }, [timezone, ui]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -143,7 +146,7 @@ export function Chat({
         body: JSON.stringify({ message: t, conversationId: convId }),
       });
       const data = (await res.json()) as { reply?: string; conversationId?: string; error?: string };
-      if (!res.ok || !data.reply) throw new Error(data.error ?? "Something went wrong.");
+      if (!res.ok || !data.reply) throw new Error(data.error ?? tr("Что-то пошло не так.", "Something went wrong."));
       setMessages((m) => [...m, { id: crypto.randomUUID(), role: "assistant", content: data.reply! }]);
       if (speak || fromVoice) say(data.reply);
       if (!convId && data.conversationId) {
@@ -154,7 +157,7 @@ export function Chat({
     } catch (e) {
       setMessages((m) => [
         ...m,
-        { id: crypto.randomUUID(), role: "assistant", content: e instanceof Error ? e.message : "Something went wrong.", error: true },
+        { id: crypto.randomUUID(), role: "assistant", content: e instanceof Error ? e.message : tr("Что-то пошло не так.", "Something went wrong."), error: true },
       ]);
     } finally {
       setBusy(false);
@@ -199,7 +202,7 @@ export function Chat({
   function alertMic() {
     setMessages((m) => [
       ...m,
-      { id: crypto.randomUUID(), role: "assistant", content: "I can't hear you: microphone access is blocked. Allow it in your browser's address bar and try again.", error: true },
+      { id: crypto.randomUUID(), role: "assistant", content: tr("Не слышу вас: доступ к микрофону заблокирован. Разрешите его в адресной строке браузера и попробуйте снова.", "I can't hear you: microphone access is blocked. Allow it in your browser's address bar and try again."), error: true },
     ]);
   }
 
@@ -214,16 +217,18 @@ export function Chat({
             <h1 className="mt-5 font-serif text-5xl leading-tight sm:text-6xl">
               {hello}, <em>{firstName}</em>
             </h1>
-            <p className="mt-3 text-[15px] text-muted">Ask about your emails, calls and day. Type, or tap the mic and just talk.</p>
+            <p className="mt-3 text-[15px] text-muted">
+              {tr("Спросите о заявках, сообщениях и вашем дне. Напишите или нажмите на микрофон и просто говорите.", "Ask about your leads, messages and day. Type, or tap the mic and just talk.")}
+            </p>
             {!connected && (
               <Link
                 href="/app/connections"
                 className="mt-6 flex items-center gap-3 rounded-2xl border border-line bg-white px-4 py-3 text-left text-sm shadow-soft hover:border-ink/20"
               >
-                <ServiceIcon name="mail" size={32} />
+                <ServiceIcon name="web" size={32} />
                 <span>
-                  <span className="font-medium">Connect Gmail and Calendar</span>
-                  <span className="block text-[13px] text-muted">So I can answer with your real data.</span>
+                  <span className="font-medium">{tr("Подключите сайт и Telegram", "Connect your website and Telegram")}</span>
+                  <span className="block text-[13px] text-muted">{tr("Тогда я смогу отвечать по вашим настоящим данным.", "So I can answer with your real data.")}</span>
                 </span>
               </Link>
             )}
@@ -245,7 +250,7 @@ export function Chat({
                         onClick={() => say(m.content)}
                         className="mt-1 rounded-lg px-1.5 py-1 text-[12px] text-muted opacity-0 transition group-hover:opacity-100 hover:bg-paper"
                       >
-                        Read aloud
+                        {tr("Прочитать вслух", "Read aloud")}
                       </button>
                     )}
                   </div>
@@ -270,7 +275,7 @@ export function Chat({
       <div className="mx-auto w-full max-w-2xl px-4 pb-5">
         {empty && (
           <div className="mb-3 flex flex-wrap justify-center gap-2">
-            {SUGGESTIONS.map((s) => (
+            {SUGGESTIONS[ui].map((s) => (
               <button
                 key={s}
                 onClick={() => send(s)}
@@ -299,7 +304,7 @@ export function Chat({
               }
             }}
             rows={1}
-            placeholder={listening ? "Listening..." : "Ask anything about your business..."}
+            placeholder={listening ? tr("Слушаю...", "Listening...") : tr("Спросите что угодно о бизнесе...", "Ask anything about your business...")}
             className="block max-h-[200px] w-full resize-none bg-transparent px-3 pt-2 text-[15px] outline-none placeholder:text-muted"
           />
           <div className="mt-1 flex items-center gap-1.5 px-1">
@@ -311,7 +316,7 @@ export function Chat({
                 localStorage.setItem("speak-replies", next ? "1" : "0");
                 if (!next) window.speechSynthesis?.cancel();
               }}
-              title={speak ? "Replies are read aloud" : "Read replies aloud"}
+              title={speak ? tr("Ответы читаются вслух", "Replies are read aloud") : tr("Читать ответы вслух", "Read replies aloud")}
               className={`rounded-full px-2.5 py-1.5 text-[12px] transition ${speak ? "bg-ink text-white" : "text-muted hover:bg-paper"}`}
             >
               <span className="inline-flex items-center gap-1.5">
@@ -319,7 +324,7 @@ export function Chat({
                   <path d="M4 10v4h3l5 4V6L7 10z" strokeLinejoin="round" />
                   <path d="M16 9a4 4 0 0 1 0 6" strokeLinecap="round" />
                 </svg>
-                Voice replies
+                {tr("Голосовые ответы", "Voice replies")}
               </span>
             </button>
             {voiceOk && (
@@ -329,7 +334,7 @@ export function Chat({
                   setLang(e.target.value);
                   localStorage.setItem("voice-lang", e.target.value);
                 }}
-                title="Speech language"
+                title={tr("Язык речи", "Speech language")}
                 className="rounded-full bg-transparent px-1.5 py-1.5 text-[12px] text-muted outline-none hover:bg-paper"
               >
                 {LANGS.map((l) => (
@@ -344,7 +349,7 @@ export function Chat({
               <button
                 type="button"
                 onClick={toggleMic}
-                aria-label={listening ? "Stop listening" : "Speak"}
+                aria-label={listening ? tr("Остановить", "Stop listening") : tr("Говорить", "Speak")}
                 className={`flex h-9 w-9 items-center justify-center rounded-full transition ${
                   listening ? "listening bg-accent text-white" : "text-ink hover:bg-paper"
                 }`}
@@ -358,7 +363,7 @@ export function Chat({
             <button
               type="submit"
               disabled={!input.trim() || busy}
-              aria-label="Send"
+              aria-label={tr("Отправить", "Send")}
               className="flex h-9 w-9 items-center justify-center rounded-full bg-ink text-white transition disabled:bg-ink/20"
             >
               <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2">
@@ -367,7 +372,9 @@ export function Chat({
             </button>
           </div>
         </form>
-        <p className="mt-2 text-center text-[11.5px] text-muted">Read-only access. Answers can be wrong, so check important details.</p>
+        <p className="mt-2 text-center text-[11.5px] text-muted">
+          {tr("Доступ только на чтение. Ответы могут ошибаться, проверяйте важное.", "Read-only access. Answers can be wrong, so check important details.")}
+        </p>
       </div>
     </div>
   );

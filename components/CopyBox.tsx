@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 
-export function CopyBox({ text, label, multiline = false }: { text: string; label: string; multiline?: boolean }) {
+export function CopyBox({ text, label, multiline = false, lang = "en" }: { text: string; label: string; multiline?: boolean; lang?: "ru" | "en" }) {
+  const ru = lang === "ru";
   const [done, setDone] = useState(false);
   return (
     <div className="mt-3">
@@ -17,7 +18,7 @@ export function CopyBox({ text, label, multiline = false }: { text: string; labe
           }}
           className="rounded-full px-2.5 py-1 text-[12px] text-ink hover:bg-paper"
         >
-          {done ? "Copied" : "Copy"}
+          {done ? (ru ? "Скопировано" : "Copied") : ru ? "Копировать" : "Copy"}
         </button>
       </div>
       <pre

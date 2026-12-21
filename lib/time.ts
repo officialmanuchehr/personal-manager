@@ -38,8 +38,8 @@ export function todayInTz(tz: string, date = new Date()): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(date);
 }
 
-export function formatInTz(date: Date, tz: string): string {
-  return new Intl.DateTimeFormat("en-GB", {
+export function formatInTz(date: Date, tz: string, locale = "en-GB"): string {
+  return new Intl.DateTimeFormat(locale, {
     timeZone: tz,
     weekday: "short",
     day: "numeric",
